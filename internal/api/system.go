@@ -1109,9 +1109,14 @@ func (h *Handler) HandleConfigVersionActivate(c *gin.Context) {
 	reg := h.siteRegistry(c)
 
 	// Get the version's config snapshot, change_list, and base_version_id.
-	var configJSON, siteName, currentStatus, changeList, baseVersionID, minKoraVersion string
+	// change_list is JSONB on PostgreSQL: select it as-is (COALESCE with '' is
+	// invalid JSON there) and default a NULL to "" in Go.
+	var (
+		configJSON, siteName, currentStatus, baseVersionID, minKoraVersion string
+		changeList                                                         sql.NullString
+	)
 	err := db.QueryRow(
-		h.siteQuery(c, "SELECT config, site, status, COALESCE(change_list, ''), COALESCE(base_version_id, ''), COALESCE(min_kora_version, '') FROM _kora_config_version WHERE id = ?"), versionID,
+		h.siteQuery(c, "SELECT config, site, status, change_list, COALESCE(base_version_id, ''), COALESCE(min_kora_version, '') FROM _kora_config_version WHERE id = ?"), versionID,
 	).Scan(&configJSON, &siteName, &currentStatus, &changeList, &baseVersionID, &minKoraVersion)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1285,7 +1290,7 @@ func (h *Handler) HandleConfigVersionActivate(c *gin.Context) {
 	// the process stopped before recording activation. Field removals remain
 	// quarantine operations, but are omitted once the source column has moved.
 	dbName := h.siteDatabaseName(c, db)
-	ddlStatements, err := schema.PlanSnapshotActivation(db, dbName, h.siteDialect(c), reg, snapshot, changeList, versionID)
+	ddlStatements, err := schema.PlanSnapshotActivation(db, dbName, h.siteDialect(c), reg, snapshot, changeList.String, versionID)
 	if err != nil {
 		internalError(c, "planning config activation DDL", err)
 		return
