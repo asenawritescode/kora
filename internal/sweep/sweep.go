@@ -49,9 +49,17 @@ func (w *Wake) Signal() {
 	}
 }
 
+// startupOffsetMax bounds the random delay before a worker's first sweep, so a
+// restarted tenant recovers its backlog within this bound whatever the sweep is.
+const startupOffsetMax = 10 * time.Second
+
+// minDueDelay floors a deadline wait so a due row that stays unclaimed cannot
+// spin its worker.
+const minDueDelay = 250 * time.Millisecond
+
 // Timer schedules one worker's sweeps. Each sweep waits base ±20 % (jittered),
-// and the first sweep starts at a random offset in [0, base) so workers that
-// start together do not fire together.
+// and the first sweep starts at a random offset in [0, min(base, startupOffsetMax))
+// so workers that start together do not fire together.
 type Timer struct {
 	base  time.Duration
 	wake  <-chan struct{}
@@ -80,7 +88,7 @@ func realAfter(d time.Duration) (<-chan time.Time, func()) {
 func (t *Timer) next() time.Duration {
 	if t.first {
 		t.first = false
-		return t.rnd(t.base)
+		return t.rnd(min(t.base, startupOffsetMax))
 	}
 	return t.base*4/5 + t.rnd(t.base*2/5)
 }
@@ -89,6 +97,29 @@ func (t *Timer) next() time.Duration {
 // when ctx ends first.
 func (t *Timer) Wait(ctx context.Context) bool {
 	ch, stop := t.after(t.next())
+	defer stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.wake:
+		return true
+	case <-ch:
+		return true
+	}
+}
+
+// WaitUntil is Wait with a deadline: it returns after a wake, the next sweep,
+// or when due arrives, whichever is first. A zero due is plain Wait. It reports
+// false when ctx ends first.
+func (t *Timer) WaitUntil(ctx context.Context, due time.Time) bool {
+	if due.IsZero() {
+		return t.Wait(ctx)
+	}
+	delay := t.next()
+	if until := max(time.Until(due), minDueDelay); until < delay {
+		delay = until
+	}
+	ch, stop := t.after(delay)
 	defer stop()
 	select {
 	case <-ctx.Done():

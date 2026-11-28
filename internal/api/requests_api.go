@@ -159,6 +159,8 @@ func (h *requestHandler) respond(c *gin.Context) {
 		writeRequestError(c, err)
 		return
 	}
+	// The terminal state committed; wake the human-wait recovery worker.
+	RuntimeServiceForContext(c, h.services, c.GetString("site_name")).Wakes.HumanWait.Signal()
 	c.JSON(http.StatusOK, Response{Data: result})
 }
 
@@ -207,6 +209,8 @@ func (h *requestHandler) cancel(c *gin.Context) {
 		writeRequestError(c, err)
 		return
 	}
+	// The terminal state committed; wake the human-wait recovery worker.
+	RuntimeServiceForContext(c, h.services, c.GetString("site_name")).Wakes.HumanWait.Signal()
 	c.JSON(http.StatusOK, Response{Data: result})
 }
 

@@ -166,3 +166,46 @@ func TestIdleSweepsPerMinute(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitUntilRunsAtDueNotBeforeOrAfterSweep(t *testing.T) {
+	tests := []struct {
+		name string
+		due  func(now time.Time) time.Time
+		// want bounds the wait: [lo, hi). The sweep is an hour (±20 %), so only due ends a short wait.
+		lo, hi time.Duration
+	}{
+		{name: "zero due waits for sweep", due: func(time.Time) time.Time { return time.Time{} }, lo: 48 * time.Minute, hi: 72 * time.Minute},
+		{name: "future due ends at due", due: func(now time.Time) time.Time { return now.Add(200 * time.Millisecond) }, lo: 150 * time.Millisecond, hi: 2 * time.Second},
+		{name: "past due is floored", due: func(now time.Time) time.Time { return now.Add(-time.Hour) }, lo: 0, hi: 2 * time.Second},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			timer := New(time.Hour, nil)
+			timer.first = false
+			var waited time.Duration
+			timer.after = func(d time.Duration) (<-chan time.Time, func()) {
+				waited = d
+				ch := make(chan time.Time, 1)
+				ch <- time.Now()
+				return ch, func() {}
+			}
+			if !timer.WaitUntil(context.Background(), tc.due(time.Now())) {
+				t.Fatal("WaitUntil reported cancellation")
+			}
+			if waited < tc.lo || waited >= tc.hi {
+				t.Fatalf("waited %v, want [%v, %v)", waited, tc.lo, tc.hi)
+			}
+		})
+	}
+}
+
+func TestWaitUntilWakeEndsWaitEarly(t *testing.T) {
+	wake := NewWake()
+	timer := New(time.Hour, wake.Subscribe())
+	timer.first = false
+	timer.after = neverFires
+	wake.Signal()
+	if !timer.WaitUntil(context.Background(), time.Now().Add(time.Hour)) {
+		t.Fatal("wake did not end the deadline wait")
+	}
+}

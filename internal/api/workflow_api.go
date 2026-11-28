@@ -170,6 +170,12 @@ func (h *workflowHandler) getDefinition(c *gin.Context) {
 
 type workflowHandler struct{ services *SiteRuntimeServices }
 
+// signalWorkflowWork wakes the tenant's execution worker once an instance
+// command has committed, so the new or changed work does not wait for a sweep.
+func signalWorkflowWork(c *gin.Context, services *SiteRuntimeServices) {
+	RuntimeServiceForContext(c, services, c.GetString("site_name")).Wakes.Workflow.Signal()
+}
+
 func (h *workflowHandler) identity(c *gin.Context) (policy.Execution, *workflow.Service, *workflow.InstanceService, bool) {
 	execution, valid := requestExecution(c)
 	if !valid {
@@ -315,6 +321,7 @@ func (h *workflowHandler) start(c *gin.Context) {
 		writeRequestError(c, err)
 		return
 	}
+	signalWorkflowWork(c, h.services)
 	c.JSON(http.StatusCreated, Response{Data: instance})
 }
 
@@ -386,6 +393,7 @@ func (h *workflowHandler) reconcile(c *gin.Context) {
 		writeRequestError(c, err)
 		return
 	}
+	signalWorkflowWork(c, h.services)
 	c.JSON(http.StatusOK, Response{Data: instance})
 }
 
@@ -410,6 +418,7 @@ func (h *workflowHandler) cancel(c *gin.Context) {
 		writeRequestError(c, err)
 		return
 	}
+	signalWorkflowWork(c, h.services)
 	c.JSON(http.StatusOK, Response{Data: instance})
 }
 

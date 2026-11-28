@@ -268,7 +268,7 @@ internal/site/registry.go::removePlatformSiteRegistration
 internal/site/site.go::DiscoverAllSitesFromDBContext
 internal/site/site.go::LoadCommonConfig
 internal/webhook/sign.go::Verify
-internal/workflow/execution_worker.go::ClaimHandlerFunc.HandleClaim
+internal/workflow/execution_worker.go::ExecutionWorker.RunOnce
 internal/workflow/external_action.go::HTTPSCapabilityDispatcher.Dispatch
 internal/workflow/external_action.go::HTTPSCapabilityDispatcher.Reconcile
 internal/workflow/external_action.go::HTTPSCapabilityDispatcher.ReconcilePinned

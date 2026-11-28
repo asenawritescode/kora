@@ -30,6 +30,15 @@ func (f ClaimHandlerFunc) HandleClaim(ctx context.Context, claim Claim) error {
 	return f(ctx, claim)
 }
 
+// DueStore reports when a tenant's claimable work next becomes due: a scheduled
+// wake or a lease expiry still in the future. Without it a worker waits for its
+// wake or sweep alone.
+type DueStore interface {
+	NextDue(context.Context, contract.TenantID) (time.Time, bool, error)
+}
+
+// ExecutionWorkerConfig configures one tenant's claim loop. PollInterval is the
+// safety sweep; Wake runs a pass once committed work is available.
 type ExecutionWorkerConfig struct {
 	Tenant        contract.TenantID
 	Owner         string
@@ -37,6 +46,7 @@ type ExecutionWorkerConfig struct {
 	Batch         uint16
 	Lease         time.Duration
 	PollInterval  time.Duration
+	Wake          <-chan struct{}
 	WorkAdmission interface {
 		Acquire(context.Context) (func(), error)
 	}
@@ -77,44 +87,77 @@ func NewExecutionWorker(store ExecutionStore, handler ClaimHandler, config Execu
 	return &ExecutionWorker{store: store, handler: handler, config: config, onError: onError}, nil
 }
 
-// Run sweeps the claim loop on a jittered PollInterval, starting at a random
-// offset. Cancellation waits for the active batch and each claim's
-// lease-renewal loop to exit.
+// Run claims due work until ctx ends. It passes at once, drains while passes
+// claim work, and otherwise sleeps until the earliest of the next due time, a
+// wake, or the safety sweep. Cancellation waits for the active batch and each
+// claim's lease-renewal loop to exit.
 func (w *ExecutionWorker) Run(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return fmt.Errorf("workflow execution worker requires a context")
 	}
-	timer := sweep.New(w.config.PollInterval, nil)
-	for timer.Wait(ctx) {
-		if err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
-			if w.onError != nil {
-				w.onError(err)
-			}
+	timer := sweep.New(w.config.PollInterval, w.config.Wake)
+	var due time.Time
+	for ctx.Err() == nil {
+		claimed, err := w.pass(ctx)
+		if err != nil && ctx.Err() == nil && w.onError != nil {
+			w.onError(err)
+		}
+		if claimed > 0 && err == nil {
+			// A committed step can leave the next step ready at once.
+			continue
+		}
+		due = w.nextDue(ctx, err)
+		if !timer.WaitUntil(ctx, due) {
+			return nil
 		}
 	}
 	return nil
 }
 
+// nextDue is the deadline the next pass waits for. A failed pass retries in a
+// second, as a busy admission lane clears quickly; otherwise the store's next
+// due time applies, and a store without one leaves only the sweep.
+func (w *ExecutionWorker) nextDue(ctx context.Context, passErr error) time.Time {
+	if passErr != nil {
+		return time.Now().Add(time.Second)
+	}
+	store, ok := w.store.(DueStore)
+	if !ok {
+		return time.Time{}
+	}
+	at, found, err := store.NextDue(ctx, w.config.Tenant)
+	if err != nil || !found {
+		return time.Time{}
+	}
+	return at
+}
+
 // RunOnce claims no more work than the worker can execute concurrently. It
 // returns only after all handlers and lease-renewal goroutines have joined.
 func (w *ExecutionWorker) RunOnce(ctx context.Context) error {
+	_, err := w.pass(ctx)
+	return err
+}
+
+// pass claims and runs one batch and reports how many claims it ran.
+func (w *ExecutionWorker) pass(ctx context.Context) (int, error) {
 	if w == nil || w.store == nil || w.handler == nil || ctx == nil {
-		return fmt.Errorf("workflow execution worker is not configured")
+		return 0, fmt.Errorf("workflow execution worker is not configured")
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	claimCtx, releaseClaim, err := w.acquire(ctx)
 	if err != nil {
-		return fmt.Errorf("admit workflow claim batch: %w", err)
+		return 0, fmt.Errorf("admit workflow claim batch: %w", err)
 	}
 	claims, err := w.store.ClaimDue(claimCtx, w.config.Tenant, w.config.Owner, w.config.Batch, w.config.Lease)
 	releaseClaim()
 	if err != nil {
-		return fmt.Errorf("claim due workflow steps: %w", err)
+		return 0, fmt.Errorf("claim due workflow steps: %w", err)
 	}
 	if len(claims) > int(w.config.Concurrency) {
-		return fmt.Errorf("workflow store returned %d claims above configured concurrency %d", len(claims), w.config.Concurrency)
+		return 0, fmt.Errorf("workflow store returned %d claims above configured concurrency %d", len(claims), w.config.Concurrency)
 	}
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(claims))
@@ -134,7 +177,7 @@ func (w *ExecutionWorker) RunOnce(ctx context.Context) error {
 	for err := range errCh {
 		joined = append(joined, err)
 	}
-	return errors.Join(joined...)
+	return len(claims), errors.Join(joined...)
 }
 
 func (w *ExecutionWorker) runClaim(ctx context.Context, claim Claim) error {

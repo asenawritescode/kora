@@ -83,10 +83,32 @@ type Services struct {
 	WorkflowApprovalPoliciesByTable map[string][]string
 	Scheduler                       *scheduler.Scheduler
 
-	// OutboxWake wakes the tenant outbox workers after a record write commits.
-	OutboxWake *sweep.Wake
-	// HookWake wakes the durable lifecycle hook worker after a hook row commits.
-	HookWake *sweep.Wake
+	// Wakes signal the tenant's background worker kinds after a commit that
+	// created their work. A lost signal is recovered by the worker's sweep.
+	Wakes WakeSet
+}
+
+// WakeSet holds one wake per tenant worker kind. A nil field is a no-op.
+type WakeSet struct {
+	// Outbox wakes the outbox publisher, webhook and request-notification
+	// dispatchers, and the workflow trigger and fact event dispatchers.
+	Outbox *sweep.Wake
+	// Hooks wakes the durable lifecycle hook worker.
+	Hooks *sweep.Wake
+	// Notifications wakes the request notification delivery worker.
+	Notifications *sweep.Wake
+	// Workflow wakes the workflow execution worker.
+	Workflow *sweep.Wake
+	// Facts wakes the fact rebuild runner.
+	Facts *sweep.Wake
+	// HumanWait wakes the human-wait recovery worker after a request reaches a
+	// terminal state or a workflow step creates a timer or request.
+	HumanWait *sweep.Wake
+}
+
+// NewWakeSet returns a WakeSet with one live wake per worker kind.
+func NewWakeSet() WakeSet {
+	return WakeSet{Outbox: sweep.NewWake(), Hooks: sweep.NewWake(), Notifications: sweep.NewWake(), Workflow: sweep.NewWake(), Facts: sweep.NewWake(), HumanWait: sweep.NewWake()}
 }
 
 // ModuleOpenWorkInspector binds a module owner to its lifecycle inspection

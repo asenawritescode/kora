@@ -49,7 +49,7 @@ func registerWorkflowTriggerConsumer(config TenantServiceConfig, loaded *knet.Lo
 	dispatcher := outbox.NewDispatcher(loaded.DB, dialect)
 	background := services.WorkAdmission.Background()
 	dispatcher.WorkAdmission = background
-	wake := services.OutboxWake.Subscribe()
+	wake := services.Wakes.Outbox.Subscribe()
 	if err := registerRecordTriggerConsumer(dispatcher, func(ctx context.Context, trigger contract.EventEnvelope) error {
 		release, err := background.Acquire(ctx)
 		if err != nil {
@@ -63,7 +63,7 @@ func registerWorkflowTriggerConsumer(config TenantServiceConfig, loaded *knet.Lo
 	}
 	return registerTenantWorkerStart(config, func() error {
 		if !loaded.StartWorker(config.ProcessContext, func(ctx context.Context) {
-			RunWorkflowTriggerDispatcher(ctx, dispatcher, wake)
+			RunWorkflowTriggerDispatcher(ctx, dispatcher, wake, services.Wakes.Workflow)
 		}) {
 			return errors.New("tenant runtime is stopping")
 		}
@@ -74,7 +74,7 @@ func registerWorkflowTriggerConsumer(config TenantServiceConfig, loaded *knet.Lo
 // RunWorkflowTriggerDispatcher dispatches outbox events to record-triggered
 // workflow starts. A full batch drains at once; otherwise it waits for a wake
 // or the sweep.
-func RunWorkflowTriggerDispatcher(ctx context.Context, dispatcher *outbox.Dispatcher, wake <-chan struct{}) {
+func RunWorkflowTriggerDispatcher(ctx context.Context, dispatcher *outbox.Dispatcher, wake <-chan struct{}, downstream *sweep.Wake) {
 	if ctx == nil || dispatcher == nil {
 		return
 	}
@@ -82,6 +82,11 @@ func RunWorkflowTriggerDispatcher(ctx context.Context, dispatcher *outbox.Dispat
 		workCtx, cancel := context.WithTimeout(passCtx, 30*time.Second)
 		processed, err := dispatcher.Run(workCtx, dispatcherBatch)
 		cancel()
+		// The pass commits its work in its own transactions; signal the
+		// downstream worker only after those commits returned.
+		if processed > 0 {
+			downstream.Signal()
+		}
 		if err != nil && passCtx.Err() == nil && !dbaccess.IsBackgroundBusy(err) {
 			// Outbox delivery is retried by leaving the event unreceipted. Avoid
 			// logging record contents because they may contain user data.

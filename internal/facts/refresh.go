@@ -6,19 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"time"
 
 	"github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/dbaccess"
 	"github.com/asenawritescode/kora/internal/doctype"
+	"github.com/asenawritescode/kora/internal/sweep"
 	"github.com/asenawritescode/kora/internal/tenanttime"
 )
 
-// refreshLeaseSeconds is a claim's lease; refreshEvery is the scan pause (plus up to half as jitter).
+// refreshLeaseSeconds is a claim's lease; refreshEvery is the safety sweep. A
+// dirty marker committed by the fact consumer wakes the refresher at once.
 const (
 	refreshLeaseSeconds = 60
-	refreshEvery        = 30 * time.Second
+	refreshEvery        = 5 * time.Minute
 )
 
 // errLeaseLost reports that the partition was re-marked or retaken during its recompute.
@@ -33,6 +34,8 @@ type Refresher struct {
 		AcquireMaintenance(context.Context) (func(), error)
 	}
 	Owner string // lease owner; unique per process
+	// Wake runs a scan once a dirty marker has been committed.
+	Wake <-chan struct{}
 }
 
 // dirtyMarker is one claimed partition and the version its claim saw.
@@ -72,17 +75,12 @@ func (r *Refresher) RefreshDue(ctx context.Context) (int, error) {
 
 // Run scans for due partitions until ctx ends. Failed scans are logged; their markers stay for the next scan.
 func (r *Refresher) Run(ctx context.Context) {
-	for {
-		if n, err := r.RefreshDue(ctx); err != nil && ctx.Err() == nil {
+	sweep.Loop(ctx, sweep.New(refreshEvery, r.Wake), func(passCtx context.Context) bool {
+		if n, err := r.RefreshDue(passCtx); err != nil && passCtx.Err() == nil {
 			slog.Error("refresh fact summaries", "refreshed", n, "error", err)
 		}
-		pause := refreshEvery + rand.N(refreshEvery/2) //nolint:gosec // jitter spreads scans; no security use
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(pause):
-		}
-	}
+		return false
+	})
 }
 
 // claim leases one due marker; lease times come from the database clock.

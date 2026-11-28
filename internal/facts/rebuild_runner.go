@@ -4,17 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/doctype"
+	"github.com/asenawritescode/kora/internal/sweep"
 )
 
-// rebuildRunnerEvery is the pause between passes of a RebuildRunner.
-const rebuildRunnerEvery = 15 * time.Second
+// rebuildRunnerEvery is the safety sweep of a RebuildRunner. A job queued by a
+// committed sync or event pass wakes the runner at once; the sweep covers a lost wake.
+const rebuildRunnerEvery = 5 * time.Minute
 
 // RebuildRunner runs the queued rebuild jobs of a tenant's fact models on its own schedule, so a job queued by
 // a sync or a config change starts within one pass, without waiting for the drift check. Each job is taken by
@@ -25,7 +26,9 @@ type RebuildRunner struct {
 	Registry *doctype.Registry
 	Site     string
 	Owner    string        // lease owner; unique per process
-	Every    time.Duration // pause between passes; zero means rebuildRunnerEvery
+	Every    time.Duration // safety sweep between passes; zero means rebuildRunnerEvery
+	// Wake runs a pass once a job has been queued and its enqueueing transaction committed.
+	Wake <-chan struct{}
 }
 
 // Drain runs every queued job of every fact model once and reports how many it ran.
@@ -41,17 +44,12 @@ func (r *RebuildRunner) Run(ctx context.Context) {
 	if every == 0 {
 		every = rebuildRunnerEvery
 	}
-	for {
-		if _, err := r.Drain(ctx); err != nil && ctx.Err() == nil {
+	sweep.Loop(ctx, sweep.New(every, r.Wake), func(passCtx context.Context) bool {
+		if _, err := r.Drain(passCtx); err != nil && passCtx.Err() == nil {
 			slog.Error("run fact rebuild jobs", "site", r.Site, "error", err)
 		}
-		pause := every + rand.N(every/2) //nolint:gosec // jitter spreads passes; no security use
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(pause):
-		}
-	}
+		return false
+	})
 }
 
 // drainRebuildJobs claims and runs the queued jobs of each model, oldest first, until none is claimable.

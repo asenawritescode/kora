@@ -2601,8 +2601,8 @@
    "cyclomatic": 20
   },
   "internal/workflow::(*HumanWaitRecoveryWorker).runPass": {
-   "cognitive": 23,
-   "cyclomatic": 22
+   "cognitive": 20,
+   "cyclomatic": 18
   },
   "internal/workflow::(*InstanceService).Cancel": {
    "cyclomatic": 16

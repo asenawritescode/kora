@@ -217,8 +217,8 @@ func RunOutboxPublisher(ctx context.Context, p *outbox.Publisher, admission *dba
 }
 
 // backgroundSweep is the base sweep of every tenant background worker. A commit
-// wake runs a pass at once; the sweep catches the writes that never wake.
-const backgroundSweep = 5 * time.Second
+// wake runs a pass at once; the sweep catches the writes whose wake was lost.
+const backgroundSweep = 5 * time.Minute
 
 // backlogRefresh bounds how often the publisher samples backlog metrics.
 const backlogRefresh = 30 * time.Second
@@ -270,7 +270,7 @@ func RunWebhookOutboxDispatcher(ctx context.Context, dispatcher *outbox.Dispatch
 
 // RunRequestNotificationDispatcher durably plans request notifications from
 // tenant outbox rows. Failed planning leaves the event unreceipted for retry.
-func RunRequestNotificationDispatcher(ctx context.Context, dispatcher *outbox.Dispatcher, wake <-chan struct{}) {
+func RunRequestNotificationDispatcher(ctx context.Context, dispatcher *outbox.Dispatcher, wake <-chan struct{}, deliveries *sweep.Wake) {
 	if ctx == nil || dispatcher == nil {
 		return
 	}
@@ -281,6 +281,11 @@ func RunRequestNotificationDispatcher(ctx context.Context, dispatcher *outbox.Di
 			slog.Warn("request notification outbox: dispatch failed", "error_type", fmt.Sprintf("%T", err))
 		}
 		cancel()
+		// Planning commits delivery rows in its own transactions; wake the
+		// delivery worker only after those commits returned.
+		if processed > 0 {
+			deliveries.Signal()
+		}
 		return err == nil && processed == dispatcherBatch
 	})
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/asenawritescode/kora/internal/orm"
 	"github.com/asenawritescode/kora/internal/policy"
 	"github.com/asenawritescode/kora/internal/script"
+	"github.com/asenawritescode/kora/internal/sweep"
 )
 
 // JobType enumerates the built-in job types.
@@ -293,16 +294,17 @@ func (s *Scheduler) StartContext(parent context.Context) {
 	slog.Info("scheduler started", "jobs", len(s.jobs))
 }
 
+// backlogSampleSweep paces the backlog gauge. The gauge is an operator metric
+// with no correctness role, so it samples on a sweep rather than a tick.
+const backlogSampleSweep = 5 * time.Minute
+
 func (s *Scheduler) runDurableBacklogSampler(store DurableScheduleBacklogMetricsStore) {
 	defer s.wg.Done()
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
+	timer := sweep.New(backlogSampleSweep, nil)
 	for {
 		s.sampleDurableBacklog(store)
-		select {
-		case <-s.ctx.Done():
+		if !timer.Wait(s.ctx) {
 			return
-		case <-ticker.C:
 		}
 	}
 }
