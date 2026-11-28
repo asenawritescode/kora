@@ -51,6 +51,34 @@ type TenantRuntimeAssembly struct {
 	ReloadController   *TenantReloadController
 }
 
+// newAssembledDurableWorkScanner builds the process scanner. With NATS message
+// scheduling it reconciles cold tenants slowly and publishes their wakes, and
+// it observes capacity evictions; without it, it keeps the 15 s poll.
+func newAssembledDurableWorkScanner(config TenantRuntimeAssemblyConfig, tenants *knet.SiteRouter, coordinator *TenantRuntimeCoordinator) (*DurableWorkScanner, error) {
+	wakes := durableWakeTransportFor(config.Services.ProcessContext, config.Services.NATS)
+	scanInterval := time.Duration(0)
+	if wakes != nil {
+		scanInterval = durableWakeReconcileInterval
+	}
+	scanner, err := NewDurableWorkScanner(DurableWorkScannerConfig{
+		ParentContext: config.Services.ProcessContext, PlatformDB: config.Resources.PlatformDB,
+		PlatformDialect: config.Resources.PlatformDialect, Directory: config.Directory,
+		Tenants: tenants, Coordinator: coordinator, WorkAdmission: config.DirectoryBackgroundAdmission,
+		TenantWorkAdmission: tenantBackgroundAdmission,
+		Common:              config.Common, CellID: config.CellID,
+		DirectoryConsumerID: config.DirectoryConsumerID,
+		ArchiveHorizon:      config.Services.ArchiveHorizon,
+		Wakes:               wakes, Interval: scanInterval,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if wakes != nil {
+		coordinator.SetEvictionObserver(scanner.scheduleEvicted)
+	}
+	return scanner, nil
+}
+
 // AssembleTenantRuntime constructs the startup tenant manager, installs the
 // same service bundle used for future activation, and wires directory reload
 // through the single runtime coordinator. On any error, Resources retains the
@@ -124,15 +152,7 @@ func AssembleTenantRuntime(config TenantRuntimeAssemblyConfig) (*TenantRuntimeAs
 	if err != nil {
 		return nil, fmt.Errorf("configure tenant directory consumer: %w", err)
 	}
-	scanner, err := NewDurableWorkScanner(DurableWorkScannerConfig{
-		ParentContext: config.Services.ProcessContext, PlatformDB: config.Resources.PlatformDB,
-		PlatformDialect: config.Resources.PlatformDialect, Directory: config.Directory,
-		Tenants: tenants, Coordinator: coordinator, WorkAdmission: config.DirectoryBackgroundAdmission,
-		TenantWorkAdmission: tenantBackgroundAdmission,
-		Common:              config.Common, CellID: config.CellID,
-		DirectoryConsumerID: config.DirectoryConsumerID,
-		ArchiveHorizon:      config.Services.ArchiveHorizon,
-	})
+	scanner, err := newAssembledDurableWorkScanner(config, tenants, coordinator)
 	if err != nil {
 		return nil, fmt.Errorf("configure durable tenant work scanner: %w", err)
 	}
