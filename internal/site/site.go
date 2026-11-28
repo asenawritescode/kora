@@ -556,8 +556,7 @@ func tuneConnectionPool(db *sql.DB, driver string, maxOpen, maxIdle int) {
 		db.SetConnMaxIdleTime(30 * time.Second)
 		db.SetConnMaxLifetime(10 * time.Minute)
 	case "postgres":
-		// Same bound as MySQL: an idle tenant releases its sockets once the
-		// background workers stop ticking.
+		// Same idle bound as MySQL: an idle tenant returns its socket to the server.
 		db.SetConnMaxIdleTime(30 * time.Second)
 		db.SetConnMaxLifetime(10 * time.Minute)
 	default:
