@@ -69,8 +69,10 @@ func TestDirectoryRelayWakeIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = feed.Shutdown(context.Background()) })
-			// Let the relay finish its first (empty) pass and go idle on its sweep.
-			time.Sleep(200 * time.Millisecond)
+			// The relay's first sweep starts at a random offset of up to 10 s (sweep startupOffsetMax).
+			// Waiting past that bound lets it fire and find nothing, so only the commit wake can
+			// publish within 1 s below.
+			time.Sleep(10*time.Second + 500*time.Millisecond)
 
 			host := fmt.Sprintf("relay-wake-%d.example.invalid", time.Now().UnixNano())
 			if err := registry.Upsert(&site.Config{Hostname: host, DomainsList: []string{host}, DBType: tc.driver, DBHost: "127.0.0.1", DBPort: 3306, DBName: host}); err != nil {
@@ -129,6 +131,12 @@ func TestPendingDeletionWakeIntegration(t *testing.T) {
 			}
 			worker.Start()
 			<-seen // readiness pass sees nothing pending
+			// The first sweep starts at a random offset of up to 10 s (sweep startupOffsetMax).
+			// Let it fire and drain its empty pass, so it cannot answer for the wake below.
+			time.Sleep(10*time.Second + 500*time.Millisecond)
+			for len(seen) > 0 {
+				<-seen
+			}
 			if _, err := registry.SetStatusAndGetDescriptor(info.SiteID, "deleting"); err != nil {
 				t.Fatal("commit deletion request:", err)
 			}

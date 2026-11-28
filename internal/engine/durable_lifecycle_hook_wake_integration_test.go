@@ -71,14 +71,22 @@ func TestDurableLifecycleHookWorkerIdleRunsNoPassUntilWoken(t *testing.T) {
 				defer close(done)
 				RunDurableLifecycleHookWorker(runCtx, worker)
 			}()
-			time.Sleep(2500 * time.Millisecond)
-			if got := admission.passes.Load(); got != 1 {
-				t.Fatalf("idle worker passes after 2.5s = %d, want 1 (start only)", got)
+			// The first sweep starts at a random offset of up to 10 s (sweep startupOffsetMax).
+			// Waiting past that bound lets it fire, so the settled count is the start pass
+			// plus at most that one startup sweep.
+			time.Sleep(10*time.Second + 500*time.Millisecond)
+			settled := admission.passes.Load()
+			if settled < 1 || settled > 2 {
+				t.Fatalf("idle worker passes after startup settled = %d, want 1 or 2 (start pass plus one startup sweep)", settled)
+			}
+			time.Sleep(2 * time.Second)
+			if got := admission.passes.Load(); got != settled {
+				t.Fatalf("idle worker passed during a 2s idle window: %d -> %d, want no pass until woken", settled, got)
 			}
 			wake.Signal()
 			time.Sleep(1500 * time.Millisecond)
-			if got := admission.passes.Load(); got != 2 {
-				t.Fatalf("passes after one wake = %d, want 2", got)
+			if got := admission.passes.Load(); got != settled+1 {
+				t.Fatalf("passes after one wake = %d, want %d", got, settled+1)
 			}
 			stop()
 			<-done
