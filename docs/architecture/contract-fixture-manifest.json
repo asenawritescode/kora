@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "snapshot_date": "2026-11-27",
+  "snapshot_date": "2026-11-28",
   "release_status": "unreleased-working-tree-snapshot",
   "fixtures": [
     {
@@ -52,19 +52,19 @@
     {
       "version": "v2",
       "schema": "kora/contract/schema/engine-v2.json",
-      "schema_sha256": "42e7f0c264aeaec1a75a8c7dad9fc87f37ef0a4853dfb6dbfa3811550a4ac757",
+      "schema_sha256": "7eea42b95af6f66526981af24baa265aa68c00400e1cd8ce00a6ebba9b2f7140",
       "typescript": "kora/contract/generated/engine-v2.ts",
-      "typescript_sha256": "5a59ff0b3577b18b92c474a62fdbc254cfb3bd192afdf82b4f66530e94edb13c",
+      "typescript_sha256": "8dde44dd2fe3e87d533aefa39153c45c02a618cf8acbc1aa2e03b8c40b6dea5e",
       "studio_copy": "kora-studio-mvp/src/generated/engine-v2.ts",
-      "studio_copy_sha256": "5a59ff0b3577b18b92c474a62fdbc254cfb3bd192afdf82b4f66530e94edb13c",
+      "studio_copy_sha256": "8dde44dd2fe3e87d533aefa39153c45c02a618cf8acbc1aa2e03b8c40b6dea5e",
       "sdk_copy": "kora-ts-sdk/src/generated/engine-v2.ts",
-      "sdk_copy_sha256": "5a59ff0b3577b18b92c474a62fdbc254cfb3bd192afdf82b4f66530e94edb13c",
+      "sdk_copy_sha256": "8dde44dd2fe3e87d533aefa39153c45c02a618cf8acbc1aa2e03b8c40b6dea5e",
       "android_schema": "kora-mobile-app/app/src/main/assets/contracts/engine-v2.json",
-      "android_schema_sha256": "42e7f0c264aeaec1a75a8c7dad9fc87f37ef0a4853dfb6dbfa3811550a4ac757",
+      "android_schema_sha256": "7eea42b95af6f66526981af24baa265aa68c00400e1cd8ce00a6ebba9b2f7140",
       "android_manifest": "kora-mobile-app/app/src/main/java/com/kora/mobile/generated/EngineContractManifest.kt",
-      "android_manifest_sha256": "669263e253b58c870e40dc5e49f20e543afb05be4418b915d43756e5a786813e",
+      "android_manifest_sha256": "bba9e29106435d120625d06486279af78c5a93b66b7c84acc2477ec6084e9508",
       "cloud_manifest": "kora-cloud/contract-fixtures/engine-v2-manifest.json",
-      "cloud_manifest_sha256": "498e89fcf5e88b9f535ed5b3f79bdf3eb1e80626c841d60b2d77547ebf1f6c4a"
+      "cloud_manifest_sha256": "5669e51716e2eb7ce9167677b28e3a1d656cd457dd9b8ea227f3602e165d361c"
     }
   ]
 }
