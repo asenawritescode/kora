@@ -31,27 +31,27 @@ jobs:
         with:
           repository: asenawritescode/kora-cloud
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
-          ref: 6df3b1e97e9194475c1aa9dfc2bc240b4929045f
+          ref: bb3d9272ddd4823e5f130d3c3e70cc9056869a24
           path: kora-cloud
           ssh-key: ${{ secrets.KORA_CLOUD_READONLY_DEPLOY_KEY }}
       - uses: actions/checkout@v4
         with:
           repository: asenawritescode/kora-ui
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
-          ref: fd24736ec29bfe174e632fb79afc0de21435176f
+          ref: 63ddb891d0fe061776a34f05d499e973f49c826e
           path: kora-studio-mvp
           ssh-key: ${{ secrets.KORA_UI_READONLY_DEPLOY_KEY }}
       - uses: actions/checkout@v4
         with:
           repository: asenawritescode/kora-ts-extension-sdk
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
-          ref: 0f86894145dbb8284b0b10ad11e518260edcaced
+          ref: b1c3396e4952d5a5edcf695eea626d1dc01c6add
           path: kora-ts-sdk
       - uses: actions/checkout@v4
         with:
           repository: asenawritescode/kora-mobile-app
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
-          ref: 23dab6715695509a33b913be06974b20ef35ce37
+          ref: dad4e451cd27c363e3f60cf5b664053db88c0c14
           path: kora-mobile
       - uses: actions/setup-go@v5
         with:
