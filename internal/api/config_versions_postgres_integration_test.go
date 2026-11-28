@@ -55,7 +55,7 @@ func TestLivePostgresConfigVersionRoutes(t *testing.T) {
 		created_at TIMESTAMPTZ NOT NULL, created_by TEXT NOT NULL, label TEXT NOT NULL,
 		status TEXT, is_active SMALLINT NOT NULL DEFAULT 0,
 		config TEXT NOT NULL DEFAULT '', changelog JSONB,
-		change_list TEXT, config_hash TEXT NOT NULL DEFAULT '',
+		change_list JSONB, config_hash TEXT NOT NULL DEFAULT '',
 		base_version_id TEXT NOT NULL DEFAULT '', min_kora_version TEXT NOT NULL DEFAULT ''
 	)`)
 	if err != nil {

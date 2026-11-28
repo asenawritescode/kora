@@ -62,15 +62,6 @@ func TestScriptPlanRefusalActivation(t *testing.T) {
 			if err := site.BootstrapSystemTables(context.Background(), database, dialect); err != nil {
 				t.Fatal("bootstrap system tables:", err)
 			}
-			if d.name == "postgres" {
-				// The PostgreSQL bootstrap declares change_list JSONB, and the activate
-				// load query's COALESCE(change_list, '') cannot run on it. Until that is
-				// fixed (open issue, see PR), use the TEXT column the PostgreSQL
-				// config-version route test uses.
-				if _, err := database.Exec(`ALTER TABLE _kora_config_version ALTER COLUMN change_list TYPE TEXT USING change_list::text`); err != nil {
-					t.Fatal("retype change_list for activate load query:", err)
-				}
-			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					runScriptRefusalCase(t, database, dialect, tc.action, tc.slug, tc.doctype, tc.ownerRow, tc.source, tc.wantCode)

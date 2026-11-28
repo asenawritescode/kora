@@ -161,7 +161,7 @@ func TestConfigVersionActivateFailsClosedWhenActiveVersionCannotBeRead(t *testin
 	defer database.Close()
 	registry := doctype.NewRegistry()
 	handler := NewHandler(registry, &orm.TxManager{DB: database, Registry: registry, Dialect: &kdb.PostgresDialect{}})
-	mock.ExpectQuery(`SELECT config, site, status, COALESCE\(change_list, ''\), COALESCE\(base_version_id, ''\), COALESCE\(min_kora_version, ''\) FROM _kora_config_version WHERE id = \$1`).
+	mock.ExpectQuery(`SELECT config, site, status, change_list, COALESCE\(base_version_id, ''\), COALESCE\(min_kora_version, ''\) FROM _kora_config_version WHERE id = \$1`).
 		WithArgs("draft-1").
 		WillReturnRows(sqlmock.NewRows([]string{"config", "site", "status", "change_list", "base_version_id", "min_kora_version"}).
 			AddRow("", "site-1", "Draft", "", "base-1", ""))
@@ -191,7 +191,7 @@ func TestConfigVersionActivateRejectsMissingDraftBase(t *testing.T) {
 	defer database.Close()
 	registry := doctype.NewRegistry()
 	handler := NewHandler(registry, &orm.TxManager{DB: database, Registry: registry, Dialect: &kdb.PostgresDialect{}})
-	mock.ExpectQuery(`SELECT config, site, status, COALESCE\(change_list, ''\), COALESCE\(base_version_id, ''\), COALESCE\(min_kora_version, ''\) FROM _kora_config_version WHERE id = \$1`).
+	mock.ExpectQuery(`SELECT config, site, status, change_list, COALESCE\(base_version_id, ''\), COALESCE\(min_kora_version, ''\) FROM _kora_config_version WHERE id = \$1`).
 		WithArgs("draft-2").
 		WillReturnRows(sqlmock.NewRows([]string{"config", "site", "status", "change_list", "base_version_id", "min_kora_version"}).
 			AddRow("", "site-2", "Draft", "", "deleted-base", ""))
