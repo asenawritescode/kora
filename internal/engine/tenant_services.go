@@ -146,7 +146,7 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 		}
 	}
 	services := loaded.RuntimeServiceSnapshot()
-	services.Mailer, services.OutboxWake = config.Mailer, sweep.NewWake()
+	services.Mailer, services.Wakes = config.Mailer, tenantruntime.NewWakeSet()
 	services.CommandSchemas = config.ModuleSchemas
 	// Publish the in-progress bundle to the still-unpublished runtime so its
 	// single Close path can roll back any worker started by this installer.
@@ -407,7 +407,7 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 			return fmt.Errorf("prepare durable lifecycle hook store for tenant %s: %w", loaded.Name, err)
 		}
 	}
-	requestService, requestStore, err := composeRequests(loaded.DB, dialect, loaded.Registry, config.RequestAuthorizer)
+	requestService, requestStore, err := composeRequests(loaded.DB, dialect, loaded.Registry, config.RequestAuthorizer, services.Wakes.HumanWait)
 	if err != nil {
 		return fmt.Errorf("compose request service: %w", err)
 	}
@@ -417,7 +417,7 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 		return fmt.Errorf("construct tenant approval transaction opener: %w", err)
 	}
 	domainTx := &orm.TxManager{
-		DB: loaded.DB, Registry: loaded.Registry, Dialect: dialect, Outbox: domainKernel.Outbox, OutboxWake: services.OutboxWake,
+		DB: loaded.DB, Registry: loaded.Registry, Dialect: dialect, Outbox: domainKernel.Outbox, OutboxWake: services.Wakes.Outbox, HookWake: services.Wakes.Hooks,
 		SiteName: loaded.Name, AsyncHookTenantID: tenantID,
 		AsyncHookConfigRevision: loaded.ConfigRevision,
 		ModuleDescriptors:       append([]contract.ModuleDescriptor(nil), moduleSnapshot.Modules...),
@@ -445,6 +445,7 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 					Runner: config.ScriptRunner, Store: services.ScriptStore, DB: loaded.DB, Registry: loaded.Registry,
 					Outbox: services.Outbox, TenantID: loaded.SiteID, Site: loaded.Name, DBType: loaded.DBType,
 					Secrets: services.SecretStore, HTTPAllowlist: config.HTTPAllowlist, Admission: workAdmission,
+					Wake: services.Wakes.Hooks,
 				})
 			}) {
 				return fmt.Errorf("tenant runtime is stopping")
@@ -503,7 +504,7 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 		}
 		workflowRuntimeConfig = &workflowConfigCopy
 	}
-	workflowWorker, definitionService, instanceService, err := configureTenantWorkflow(config.ProcessContext, workflowRuntimeConfig, loaded, tenantWorkflowDeps{dialect: dialect, requests: requestService, admission: workAdmission, domainKernel: domainKernel})
+	workflowWorker, definitionService, instanceService, err := configureTenantWorkflow(config.ProcessContext, workflowRuntimeConfig, loaded, tenantWorkflowDeps{dialect: dialect, requests: requestService, admission: workAdmission, domainKernel: domainKernel, workflows: services.Wakes.Workflow, humanWaits: services.Wakes.HumanWait})
 	if err != nil {
 		return fmt.Errorf("compose durable workflow runtime for tenant %s: %w", loaded.Name, err)
 	}
@@ -759,7 +760,7 @@ func registerWebhookDelivery(config TenantServiceConfig, loaded *knet.LoadedSite
 	if err != nil {
 		return fmt.Errorf("construct durable webhook dispatcher: %w", err)
 	}
-	wake := services.OutboxWake.Subscribe()
+	wake := services.Wakes.Outbox.Subscribe()
 	return registerTenantWorkerStart(config, func() error {
 		if !loaded.StartWorker(config.ProcessContext, func(ctx context.Context) {
 			RunWebhookOutboxDispatcher(ctx, dispatcher, admission.Background(), wake)
@@ -942,7 +943,7 @@ func registerOutboxPublisher(config TenantServiceConfig, loaded *knet.LoadedSite
 		destination = eventbus.NewLocalProvider(services.EventBus)
 	}
 	publisher := outbox.NewPublisher(loaded.DB, destination, dialect)
-	wake := services.OutboxWake.Subscribe()
+	wake := services.Wakes.Outbox.Subscribe()
 	if err := registerTenantWorkerStart(config, func() error {
 		if !loaded.StartWorker(config.ProcessContext, func(ctx context.Context) {
 			RunOutboxPublisher(ctx, publisher, services.WorkAdmission.Background(), wake, services.OutboxBacklog)
@@ -1011,8 +1012,8 @@ type requestIDs struct{}
 
 func (requestIDs) NewID() string { return contract.NewID() }
 
-func composeRequests(database *sql.DB, dialect kdb.Dialect, registry *doctype.Registry, factory RequestAuthorizerFactory) (*requests.Service, *requestsql.Store, error) {
-	store, err := requestsql.New(database, dialect)
+func composeRequests(database *sql.DB, dialect kdb.Dialect, registry *doctype.Registry, factory RequestAuthorizerFactory, dueWake *sweep.Wake) (*requests.Service, *requestsql.Store, error) {
+	store, err := requestsql.New(database, dialect, requestsql.WithDueWake(dueWake))
 	if err != nil {
 		return nil, nil, err
 	}

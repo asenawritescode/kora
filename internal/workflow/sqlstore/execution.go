@@ -718,3 +718,55 @@ func (s *ExecutionStore) leaseArgument(lease time.Duration) any {
 	}
 	return lease.Microseconds()
 }
+
+// NextDue reports the earliest future time at which a tenant's instance becomes
+// claimable: its scheduled wake or its lease expiry. It reports false when no
+// such time is pending. The comparisons use the database clock, as ClaimDue does.
+func (s *ExecutionStore) NextDue(ctx context.Context, tenant contract.TenantID) (time.Time, bool, error) {
+	if tenant == "" {
+		return time.Time{}, false, fmt.Errorf("workflow next due tenant is required")
+	}
+	now := "CURRENT_TIMESTAMP"
+	if s.dialect.DriverName() == "mysql" {
+		now = "CURRENT_TIMESTAMP(6)"
+	}
+	query := `SELECT MIN(d.at) FROM (` +
+		`SELECT MIN(i.next_wake_at) AS at FROM _kora_workflow_instance i WHERE i.tenant_id = ? AND i.status IN ('ready','retrying','running') AND i.next_wake_at > ` + now +
+		` UNION ALL ` +
+		`SELECT MIN(i.lease_until) AS at FROM _kora_workflow_instance i WHERE i.tenant_id = ? AND i.status IN ('ready','retrying','running') AND i.lease_until > ` + now +
+		`) d`
+	var raw any
+	if err := s.database.QueryRowContext(ctx, db.Rebind(s.dialect, query), string(tenant), string(tenant)).Scan(&raw); err != nil {
+		return time.Time{}, false, fmt.Errorf("load next due workflow: %w", err)
+	}
+	if raw == nil {
+		return time.Time{}, false, nil
+	}
+	at, err := workflowTimestamp(raw)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("parse next due workflow: %w", err)
+	}
+	return at, true, nil
+}
+
+// NextTimerDue reports the earliest future due time of a waiting instance's
+// timer for its current step. It reports false when none is pending. Request
+// waits share the same timer rows; their early wakes are harmless.
+func (s *ExecutionStore) NextTimerDue(ctx context.Context, tenant contract.TenantID) (time.Time, bool, error) {
+	if tenant == "" {
+		return time.Time{}, false, fmt.Errorf("workflow timer due tenant is required")
+	}
+	query := `SELECT MIN(t.due_at) FROM _kora_workflow_process_timer t JOIN _kora_workflow_instance i ON i.tenant_id = t.tenant_id AND i.id = t.instance_id AND i.current_step = t.step_id AND i.status = 'waiting' WHERE t.tenant_id = ? AND t.due_at > ` + s.dialect.NowTimestamp()
+	var raw any
+	if err := s.database.QueryRowContext(ctx, db.Rebind(s.dialect, query), string(tenant)).Scan(&raw); err != nil {
+		return time.Time{}, false, fmt.Errorf("load next due workflow timer: %w", err)
+	}
+	if raw == nil {
+		return time.Time{}, false, nil
+	}
+	at, err := workflowTimestamp(raw)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("parse next due workflow timer: %w", err)
+	}
+	return at, true, nil
+}

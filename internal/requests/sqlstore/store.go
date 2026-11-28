@@ -16,6 +16,7 @@ import (
 	"github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/outbox"
 	"github.com/asenawritescode/kora/internal/requests"
+	"github.com/asenawritescode/kora/internal/sweep"
 )
 
 const requestCreateOperation = "request.submit"
@@ -28,6 +29,18 @@ type Store struct {
 	database *sql.DB
 	dialect  db.Dialect
 	events   outbox.Writer
+	// dueWake is signalled after a Create commit that sets a due_at, so the
+	// human-wait recovery worker re-reads its next deadline instead of waiting
+	// for its sweep. Nil means no wake.
+	dueWake *sweep.Wake
+}
+
+// Option configures a Store at construction.
+type Option func(*Store)
+
+// WithDueWake signals wake after each committed Create that carries a due_at.
+func WithDueWake(wake *sweep.Wake) Option {
+	return func(s *Store) { s.dueWake = wake }
 }
 
 var _ requests.Store = (*Store)(nil)
@@ -35,7 +48,8 @@ var _ requests.DecisionStore = (*Store)(nil)
 var _ requests.DecisionReceiptLookup = (*Store)(nil)
 var _ requests.TransactionCreateStore = (*Store)(nil)
 
-func New(database *sql.DB, dialect db.Dialect) (*Store, error) {
+// New builds the request store over database. Options apply after validation.
+func New(database *sql.DB, dialect db.Dialect, opts ...Option) (*Store, error) {
 	if database == nil {
 		return nil, fmt.Errorf("request SQL store requires a database")
 	}
@@ -45,7 +59,11 @@ func New(database *sql.DB, dialect db.Dialect) (*Store, error) {
 	if _, err := SchemaStatements(dialect); err != nil {
 		return nil, err
 	}
-	return &Store{database: database, dialect: dialect, events: outbox.NewSQLWriter(dialect)}, nil
+	store := &Store{database: database, dialect: dialect, events: outbox.NewSQLWriter(dialect)}
+	for _, opt := range opts {
+		opt(store)
+	}
+	return store, nil
 }
 
 // Create atomically records a newly authorized submission. Authorization
@@ -91,6 +109,9 @@ func (s *Store) Create(ctx context.Context, change requests.CreateCommit) (reque
 		return fail(fmt.Errorf("commit request submission: %w", err))
 	}
 	committed = true
+	if change.Request.DueAt != nil {
+		s.dueWake.Signal()
+	}
 	return stored, nil
 }
 

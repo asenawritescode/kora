@@ -102,10 +102,10 @@ func registerRequestNotifications(config TenantServiceConfig, loaded *knet.Loade
 	if err != nil {
 		return fmt.Errorf("construct request notification worker: %w", err)
 	}
-	wake := services.OutboxWake.Subscribe()
+	wake := services.Wakes.Outbox.Subscribe()
 	if err := registerTenantWorkerStart(config, func() error {
 		if !loaded.StartWorker(config.ProcessContext, func(ctx context.Context) {
-			RunRequestNotificationDispatcher(ctx, dispatcher, wake)
+			RunRequestNotificationDispatcher(ctx, dispatcher, wake, services.Wakes.Notifications)
 		}) {
 			return errors.New("tenant runtime is stopping")
 		}
@@ -113,9 +113,10 @@ func registerRequestNotifications(config TenantServiceConfig, loaded *knet.Loade
 	}); err != nil {
 		return fmt.Errorf("register request notification event consumer: %w", err)
 	}
+	deliveryWake := services.Wakes.Notifications.Subscribe()
 	if err := registerTenantWorkerStart(config, func() error {
 		if !loaded.StartWorker(config.ProcessContext, func(ctx context.Context) {
-			RunRequestNotificationWorker(ctx, worker, nil)
+			RunRequestNotificationWorker(ctx, worker, deliveryWake)
 		}) {
 			return errors.New("tenant runtime is stopping")
 		}

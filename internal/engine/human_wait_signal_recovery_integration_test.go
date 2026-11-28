@@ -25,6 +25,10 @@ func (noExpiredRequests) ExpireDue(context.Context, contract.TenantID, uint16) (
 	return 0, nil
 }
 
+func (noExpiredRequests) NextDue(context.Context, contract.TenantID) (time.Time, bool, error) {
+	return time.Time{}, false, nil
+}
+
 // TestWorkflowEventSignalResumesWaitThroughRecoveryWorker records a signal while
 // the waiting instance row is locked by another transaction. The acceptance pass
 // skips the locked instance, so the signal stays pending. The engine's human-wait

@@ -21,6 +21,7 @@ import (
 	knet "github.com/asenawritescode/kora/internal/net"
 	"github.com/asenawritescode/kora/internal/policy"
 	"github.com/asenawritescode/kora/internal/requests"
+	"github.com/asenawritescode/kora/internal/sweep"
 	"github.com/asenawritescode/kora/internal/workflow"
 	workflowsql "github.com/asenawritescode/kora/internal/workflow/sqlstore"
 )
@@ -158,6 +159,11 @@ type tenantWorkflowDeps struct {
 	requests     *requests.Service
 	admission    *dbaccess.Admission
 	domainKernel *kernel.Kernel
+	// workflows is signalled after a commit that makes a workflow claimable.
+	workflows *sweep.Wake
+	// humanWaits is signalled after a step commits, since a step may create a
+	// request or a timer that the human-wait worker must watch.
+	humanWaits *sweep.Wake
 }
 
 func configureTenantWorkflow(ctx context.Context, cfg *WorkflowTenantConfig, loaded *knet.LoadedSite, deps tenantWorkflowDeps) (*workflow.ExecutionWorker, *workflow.Service, *workflow.InstanceService, error) {
@@ -365,9 +371,9 @@ func configureTenantWorkflow(ctx context.Context, cfg *WorkflowTenantConfig, loa
 		lease = 30 * time.Second
 	}
 	if poll == 0 {
-		poll = 2 * time.Second
+		poll = backgroundSweep
 	}
-	worker, err := workflow.NewExecutionWorker(executionStore, claimHandler, workflow.ExecutionWorkerConfig{Tenant: tenant, Owner: contract.NewID(), Concurrency: concurrency, Batch: batch, Lease: lease, PollInterval: poll, WorkAdmission: deps.admission.Background()}, func(err error) {
+	worker, err := workflow.NewExecutionWorker(executionStore, signallingStepHandler(claimHandler, deps.humanWaits), workflow.ExecutionWorkerConfig{Tenant: tenant, Owner: contract.NewID(), Concurrency: concurrency, Batch: batch, Lease: lease, PollInterval: poll, Wake: deps.workflows.Subscribe(), WorkAdmission: deps.admission.Background()}, func(err error) {
 		logWorkflowExecutionPassFailure(tenant, err)
 	})
 	if err != nil {
@@ -396,4 +402,16 @@ func newEngineWorkflowIdentity(tenant contract.TenantID, siteName string, grants
 		PrincipalID: string(principal), PrincipalType: contract.PrincipalService,
 		Site: siteName, AuthenticatedAt: time.Now().UTC(),
 	}, grants)
+}
+
+// signallingStepHandler runs a claim and then signals the human-wait worker. A
+// committed step may create a request or a timer that the worker must watch.
+func signallingStepHandler(handler workflow.ClaimHandler, humanWaits *sweep.Wake) workflow.ClaimHandler {
+	return workflow.ClaimHandlerFunc(func(ctx context.Context, claim workflow.Claim) error {
+		if err := handler.HandleClaim(ctx, claim); err != nil {
+			return err
+		}
+		humanWaits.Signal()
+		return nil
+	})
 }

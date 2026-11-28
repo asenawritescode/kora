@@ -75,7 +75,7 @@ func TestSelfHostedWorkflowConfigAssemblesTenantRuntimeOnMySQL(t *testing.T) {
 	registry := doctype.NewRegistry()
 	registry.LoadFull(nil, nil, nil)
 	loaded := &knet.LoadedSite{SiteID: "tenant-" + contract.NewID(), Name: "workflow-selfhost.example.test", DB: database, Registry: registry}
-	requestService, _, err := composeRequests(database, dialect, registry, nil)
+	requestService, _, err := composeRequests(database, dialect, registry, nil, nil)
 	if err != nil {
 		t.Fatal("compose request service:", err)
 	}
