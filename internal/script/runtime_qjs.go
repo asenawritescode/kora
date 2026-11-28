@@ -325,8 +325,8 @@ func (r *EmbeddedRunner) loadLockedLibrary(ctx context.Context, inst *qjs.Instan
 	if err != nil {
 		return fmt.Errorf("script: library %q failed to load: %w", lib.Name, err)
 	}
-	if err = r.loadLibrary(ctx, inst, lib); err != nil {
-		return err
+	if loadErr := r.loadLibrary(ctx, inst, lib); loadErr != nil {
+		return loadErr
 	}
 	after, err := qjsGlobalNames(ctx, inst)
 	if err != nil {

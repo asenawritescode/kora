@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -92,14 +93,20 @@ func TestUpgradeDropsRealStoredOwnerDashboardName(t *testing.T) {
 			}
 			// The shop as installed on 2.1.0: the restaurant composition (erp-sell + menu-tables,
 			// parsed from the pack trees) plus the real 2.1.0 owner view, which the current pack no longer ships.
-			erp, _, err := site.ParseConfigPack("erpsell", erpsellReleaseFiles(t))
+			// ParseConfigPack returns each script's verified body by hash. The import path
+			// refuses an owned script without a body, so every snapshot passed to it binds
+			// its bodies the way the management package path does.
+			bodies := map[string]string{}
+			erp, erpBodies, err := site.ParseConfigPack("erpsell", erpsellReleaseFiles(t))
 			if err != nil {
 				t.Fatal(err)
 			}
-			menu, _, err := site.ParseConfigPack("menu-tables", packTreeFiles(t, "../../config/_parked/menu-tables"))
+			maps.Copy(bodies, erpBodies)
+			menu, menuBodies, err := site.ParseConfigPack("menu-tables", packTreeFiles(t, "../../config/_parked/menu-tables"))
 			if err != nil {
 				t.Fatal(err)
 			}
+			maps.Copy(bodies, menuBodies)
 			installed, err := mergeManagementPackageSnapshot(erp, menu, packageAuthority{})
 			if err != nil {
 				t.Fatal(err)
@@ -108,13 +115,14 @@ func TestUpgradeDropsRealStoredOwnerDashboardName(t *testing.T) {
 			if installed.Views[len(installed.Views)-1].Name != "Owner Dashboard" {
 				t.Fatalf("fixture view name = %q, want the stored name %q", installed.Views[len(installed.Views)-1].Name, "Owner Dashboard")
 			}
-			if err = site.ImportConfigFromSnapshotContext(t.Context(), conn, doctype.NewRegistry(), info.DBName, "r2.example", "r2.example", "install", installed, dialect, nil); err != nil {
+			if err = site.ImportConfigFromSnapshotContext(t.Context(), conn, doctype.NewRegistry(), info.DBName, "r2.example", "r2.example", "install", installed, dialect, bodies); err != nil {
 				t.Fatal(err)
 			}
-			release, _, err := site.ParseConfigPack("erpsell", erpsellReleaseFiles(t))
+			release, releaseBodies, err := site.ParseConfigPack("erpsell", erpsellReleaseFiles(t))
 			if err != nil {
 				t.Fatal(err)
 			}
+			maps.Copy(bodies, releaseBodies)
 			if len(release.RetiredViews) != 1 || release.RetiredViews[0] != "Owner Dashboard" {
 				t.Fatalf("release retires %v, want [Owner Dashboard]", release.RetiredViews)
 			}
@@ -122,7 +130,7 @@ func TestUpgradeDropsRealStoredOwnerDashboardName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = site.ImportConfigFromSnapshotContext(t.Context(), conn, doctype.NewRegistry(), info.DBName, "r2.example", "r2.example", "upgrade", merged, dialect, nil); err != nil {
+			if err = site.ImportConfigFromSnapshotContext(t.Context(), conn, doctype.NewRegistry(), info.DBName, "r2.example", "r2.example", "upgrade", merged, dialect, bodies); err != nil {
 				t.Fatal(err)
 			}
 			got, _, err := configstore.NewStore(conn, dialect).LoadActiveSnapshot("r2.example")
