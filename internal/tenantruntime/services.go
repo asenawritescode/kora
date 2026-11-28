@@ -111,6 +111,13 @@ func NewWakeSet() WakeSet {
 	return WakeSet{Outbox: sweep.NewWake(), Hooks: sweep.NewWake(), Notifications: sweep.NewWake(), Workflow: sweep.NewWake(), Facts: sweep.NewWake(), HumanWait: sweep.NewWake()}
 }
 
+// SignalAll wakes every worker kind, for a durable wake that does not name one.
+func (w WakeSet) SignalAll() {
+	for _, wake := range []*sweep.Wake{w.Outbox, w.Hooks, w.Notifications, w.Workflow, w.Facts, w.HumanWait} {
+		wake.Signal()
+	}
+}
+
 // ModuleOpenWorkInspector binds a module owner to its lifecycle inspection
 // implementation in the immutable tenant runtime service snapshot.
 type ModuleOpenWorkInspector struct {

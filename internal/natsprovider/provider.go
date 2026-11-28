@@ -15,6 +15,7 @@ import (
 
 	"github.com/asenawritescode/kora/contract"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 // Provider wires the canonical contract interfaces to a NATS connection.
@@ -22,6 +23,7 @@ type Provider struct {
 	cfg                Config
 	nc                 *nats.Conn
 	js                 nats.JetStreamContext
+	wakes              jetstream.JetStream
 	eventStreamDurable atomic.Bool
 	streamUsage        atomic.Pointer[Diagnostics]
 	realtimeMu         sync.RWMutex

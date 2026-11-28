@@ -40,6 +40,13 @@ type TenantRuntimeCoordinator struct {
 	managementRetireMu      sync.Mutex
 	managementRetires       map[string]*tenantRetirement
 	load                    func(context.Context, site.DBSiteInfo, *site.CommonConfig, *knet.LoadedSite, string) (*knet.LoadedSite, error)
+	evictObserver           func(context.Context, *knet.LoadedSite)
+}
+
+// SetEvictionObserver runs for each idle runtime that capacity eviction is about
+// to close, while its database is still open. It is set before activation starts.
+func (c *TenantRuntimeCoordinator) SetEvictionObserver(observe func(context.Context, *knet.LoadedSite)) {
+	c.evictObserver = observe
 }
 
 type tenantRetirement struct {
@@ -191,18 +198,8 @@ func (c *TenantRuntimeCoordinator) ResidentCapacity() int {
 }
 
 func (c *TenantRuntimeCoordinator) addLocked(ctx context.Context, info site.DBSiteInfo, directoryRevision uint64) error {
-	if c.maxResidentTenants > 0 {
-		active, retiring := c.tenants.ResourceCounts()
-		if uint32(active+retiring) >= c.maxResidentTenants {
-			retired, err := c.tenants.EvictLeastRecentlyUsedIdle(ctx)
-			if err != nil {
-				return errors.Join(tenantruntime.ErrResidentCapacity, err)
-			}
-			if err := retired.Close(ctx); err != nil {
-				return errors.Join(tenantruntime.ErrResidentCapacity, fmt.Errorf("close evicted tenant runtime %q: %w", retired.Name, err))
-			}
-			c.tenants.FinishRetirement(retired)
-		}
+	if err := c.evictForCapacity(ctx); err != nil {
+		return err
 	}
 	releaseActivationWork, err := c.acquireActivationWork(ctx, info)
 	if err != nil {
@@ -226,6 +223,31 @@ func (c *TenantRuntimeCoordinator) addLocked(ctx context.Context, info site.DBSi
 	if c.ingress != nil {
 		c.ingress.MarkLocalReady(info.SiteID, true)
 	}
+	return nil
+}
+
+// evictForCapacity retires the least recently used idle runtime when the
+// resident set is full. The eviction observer runs before the close, so the
+// evicted tenant's future work still has a schedule.
+func (c *TenantRuntimeCoordinator) evictForCapacity(ctx context.Context) error {
+	if c.maxResidentTenants == 0 {
+		return nil
+	}
+	active, retiring := c.tenants.ResourceCounts()
+	if uint32(active+retiring) < c.maxResidentTenants {
+		return nil
+	}
+	retired, err := c.tenants.EvictLeastRecentlyUsedIdle(ctx)
+	if err != nil {
+		return errors.Join(tenantruntime.ErrResidentCapacity, err)
+	}
+	if c.evictObserver != nil {
+		c.evictObserver(ctx, retired)
+	}
+	if err := retired.Close(ctx); err != nil {
+		return errors.Join(tenantruntime.ErrResidentCapacity, fmt.Errorf("close evicted tenant runtime %q: %w", retired.Name, err))
+	}
+	c.tenants.FinishRetirement(retired)
 	return nil
 }
 

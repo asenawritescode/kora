@@ -53,6 +53,8 @@ type DurableWorkScannerConfig struct {
 	// ArchiveHorizon is the outbox archive horizon. Zero disables the archive
 	// probe, so cold tenants are not woken for archive work nobody will run.
 	ArchiveHorizon time.Duration
+	// Wakes schedules cold tenants' future work on NATS. Nil keeps the poll.
+	Wakes durableWakeTransport
 }
 
 // DurableWorkScanner walks local credential-free descriptors in bounded
@@ -84,6 +86,10 @@ type DurableWorkScanner struct {
 	pageYield      time.Duration
 	interval       time.Duration
 	archiveHorizon time.Duration
+	transport      durableWakeTransport
+	wakes          *durableWakeLedger
+	activate       func(context.Context, string) error
+	consumerDone   <-chan struct{}
 	probes         atomic.Uint64
 	due            atomic.Uint64
 	probeFails     atomic.Uint64
@@ -143,7 +149,9 @@ func NewDurableWorkScanner(config DurableWorkScannerConfig) (*DurableWorkScanner
 		common:              config.Common, cellID: strings.TrimSpace(config.CellID), scanKey: scanKey,
 		pageSize: config.PageSize, probeWait: config.ProbeTimeout, pageYield: config.PageYield, interval: config.Interval,
 		archiveHorizon: config.ArchiveHorizon,
-		done:           make(chan struct{}),
+		transport:      config.Wakes, wakes: newDurableWakeLedger(config.Wakes),
+		activate: config.Coordinator.ActivateFromDirectory,
+		done:     make(chan struct{}),
 	}, nil
 }
 
@@ -164,6 +172,14 @@ func (s *DurableWorkScanner) Start() error {
 		return err
 	}
 	s.ctx, s.cancel = context.WithCancel(s.parent)
+	if s.transport != nil {
+		done, consumeErr := s.transport.ConsumeWakes(s.ctx, s.scanKey, s.activateWokenTenant)
+		if consumeErr != nil {
+			s.cancel()
+			return consumeErr
+		}
+		s.consumerDone = done
+	}
 	s.started = true
 	go s.run()
 	return nil
@@ -337,7 +353,7 @@ func activeScanDescriptor(descriptor site.Descriptor, cellID string) bool {
 
 // probeTenantDatabase registers the active scheduled jobs for a cold tenant and
 // reports whether the tenant has work that is already due.
-func probeTenantDatabase(ctx context.Context, config *site.Config, info site.DBSiteInfo, archiveHorizon time.Duration) (bool, error) {
+func probeTenantDatabase(ctx context.Context, config *site.Config, info site.DBSiteInfo, archiveHorizon time.Duration, wakes *durableWakeLedger) (bool, error) {
 	database, err := site.Connect(ctx, config)
 	if err != nil {
 		return false, err
@@ -354,7 +370,17 @@ func probeTenantDatabase(ctx context.Context, config *site.Config, info site.DBS
 			return false, err
 		}
 	}
-	return hasDueTenantWork(ctx, database, dialect, archiveHorizon)
+	due, err := hasDueTenantWork(ctx, database, dialect, archiveHorizon)
+	if err != nil {
+		return false, err
+	}
+	if wakes != nil {
+		// Best effort: a failed schedule is repaired by the next reconciliation.
+		if scheduleErr := wakes.scheduleFrom(ctx, database, dialect, contract.TenantID(info.SiteID), time.Now().UTC()); scheduleErr != nil {
+			slog.Warn("durable wake reschedule failed", "tenant", info.SiteID, "error_type", fmt.Sprintf("%T", scheduleErr))
+		}
+	}
+	return due, nil
 }
 
 // registerScheduledJobs records each scheduled job definition with its next run time.
@@ -418,7 +444,7 @@ func (s *DurableWorkScanner) probeTenant(ctx context.Context, descriptor site.De
 	}
 	var due bool
 	due, err = withTenantProbeAdmission(ctx, admission, func() (bool, error) {
-		return probeTenantDatabase(ctx, config, info, s.archiveHorizon)
+		return probeTenantDatabase(ctx, config, info, s.archiveHorizon, s.wakes)
 	})
 	if err != nil || due {
 		return due, err
@@ -600,5 +626,11 @@ func (s *DurableWorkScanner) Shutdown(ctx context.Context) error {
 	if !started {
 		return nil
 	}
-	return waitForWorker(ctx, "durable tenant work scanner", s.done)
+	if err := waitForWorker(ctx, "durable tenant work scanner", s.done); err != nil {
+		return err
+	}
+	if s.consumerDone != nil {
+		return waitForWorker(ctx, "durable wake consumer", s.consumerDone)
+	}
+	return nil
 }
