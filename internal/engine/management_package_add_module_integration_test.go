@@ -60,7 +60,9 @@ func TestCharacterizeAddModuleToProvisionedTenant(t *testing.T) {
 	inventoryPack := composedPackFiles(t, filepath.Join("..", "..", "config", "inventory"), "inventory-1.0.1")
 	inventoryTemplate := h.artifact("retail-inventory", "retail-inventory-1.0.0", "template", nil, inventoryPack,
 		[]contract.ManifestComponent{{ReleaseID: "inventory-1.0.1", Selection: "required"}})
-	posModule := h.artifact("pos", "pos-1.0.1", "module", []contract.ManifestPackRef{{PackageID: "inventory", Version: "1.0.0"}},
+	// Same requires as config/pos/pack.yaml (inventory "1"): pack.requires_mismatch
+	// would otherwise refuse the artifact before the dependency check runs.
+	posModule := h.artifact("pos", "pos-1.0.1", "module", []contract.ManifestPackRef{{PackageID: "inventory", Version: "1"}},
 		h.plainPackFiles(filepath.Join("..", "..", "config", "pos")), nil)
 	retailTemplate := h.artifact("retail-pos", "retail-pos-1.0.1", "template", nil, composedRetailFiles(t),
 		[]contract.ManifestComponent{{ReleaseID: "inventory-1.0.1", Selection: "required"}, {ReleaseID: "pos-1.0.1", Selection: "required"}})

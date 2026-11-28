@@ -65,6 +65,7 @@ type tenantHumanWaitRecoveryStore struct {
 		ResumeTerminalHumanWaits(context.Context, contract.TenantID, uint16) (uint16, error)
 		ResumeDueTimedWaits(context.Context, contract.TenantID, uint16) (uint16, error)
 		NextTimerDue(context.Context, contract.TenantID) (time.Time, bool, error)
+		ResumeEventSignals(context.Context, contract.TenantID, uint16) (uint16, error)
 	}
 	workflowWake *sweep.Wake
 }
@@ -113,4 +114,12 @@ func (s tenantHumanWaitRecoveryStore) NextDue(ctx context.Context, tenant contra
 	default:
 		return time.Time{}, false, nil
 	}
+}
+
+func (s tenantHumanWaitRecoveryStore) ResumeEventSignals(ctx context.Context, tenant contract.TenantID, limit uint16) (uint16, error) {
+	resumed, err := s.workflows.ResumeEventSignals(ctx, tenant, limit)
+	if resumed > 0 {
+		s.workflowWake.Signal()
+	}
+	return resumed, err
 }
