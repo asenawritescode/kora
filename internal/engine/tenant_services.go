@@ -40,6 +40,7 @@ import (
 	"github.com/asenawritescode/kora/internal/secret"
 	"github.com/asenawritescode/kora/internal/site"
 	"github.com/asenawritescode/kora/internal/storage"
+	"github.com/asenawritescode/kora/internal/sweep"
 	"github.com/asenawritescode/kora/internal/tenantruntime"
 	"github.com/asenawritescode/kora/internal/usage"
 	"github.com/asenawritescode/kora/internal/webhook"
@@ -406,7 +407,7 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 			return fmt.Errorf("prepare durable lifecycle hook store for tenant %s: %w", loaded.Name, err)
 		}
 	}
-	requestService, requestStore, err := composeRequests(loaded.DB, dialect, loaded.Registry, config.RequestAuthorizer)
+	requestService, requestStore, err := composeRequests(loaded.DB, dialect, loaded.Registry, config.RequestAuthorizer, services.Wakes.HumanWait)
 	if err != nil {
 		return fmt.Errorf("compose request service: %w", err)
 	}
@@ -1011,8 +1012,8 @@ type requestIDs struct{}
 
 func (requestIDs) NewID() string { return contract.NewID() }
 
-func composeRequests(database *sql.DB, dialect kdb.Dialect, registry *doctype.Registry, factory RequestAuthorizerFactory) (*requests.Service, *requestsql.Store, error) {
-	store, err := requestsql.New(database, dialect)
+func composeRequests(database *sql.DB, dialect kdb.Dialect, registry *doctype.Registry, factory RequestAuthorizerFactory, dueWake *sweep.Wake) (*requests.Service, *requestsql.Store, error) {
+	store, err := requestsql.New(database, dialect, requestsql.WithDueWake(dueWake))
 	if err != nil {
 		return nil, nil, err
 	}
