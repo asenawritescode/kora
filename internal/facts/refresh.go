@@ -22,6 +22,10 @@ const (
 	refreshEvery        = 5 * time.Minute
 )
 
+// RefreshLease is how long a claimed dirty marker stays leased. A marker is
+// claimable when its lease_at is NULL or older than this.
+const RefreshLease = refreshLeaseSeconds * time.Second
+
 // errLeaseLost reports that the partition was re-marked or retaken during its recompute.
 var errLeaseLost = errors.New("facts: summary lease lost")
 

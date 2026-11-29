@@ -16,6 +16,7 @@ import (
 	"github.com/asenawritescode/kora/contract"
 	"github.com/asenawritescode/kora/internal/configstore"
 	"github.com/asenawritescode/kora/internal/db"
+	"github.com/asenawritescode/kora/internal/facts"
 	"github.com/asenawritescode/kora/internal/net"
 	"github.com/asenawritescode/kora/internal/outbox"
 	"github.com/asenawritescode/kora/internal/scheduler"
@@ -474,19 +475,22 @@ func hasDueTenantWork(ctx context.Context, database *sql.DB, dialect db.Dialect,
 	checks := []struct {
 		tables []string
 		query  string
+		args   []any
 	}{
-		{[]string{"_kora_schedule_definition"}, `SELECT 1 FROM _kora_schedule_definition WHERE next_run_at<=` + now + ` LIMIT 1`},
-		{[]string{"_kora_schedule_occurrence"}, `SELECT 1 FROM _kora_schedule_occurrence WHERE state='pending' OR (state='running' AND lease_until IS NOT NULL AND lease_until<=` + now + `) LIMIT 1`},
-		{[]string{"_kora_schedule_occurrence"}, `SELECT 1 FROM _kora_schedule_occurrence WHERE state='pending' AND scheduled_at<=` + now + ` LIMIT 1`},
-		{[]string{"_kora_outbox"}, `SELECT 1 FROM _kora_outbox WHERE (status IN ('pending','blocked') AND (next_attempt_at IS NULL OR next_attempt_at<=` + now + `)) OR (status='publishing' AND lease_until IS NOT NULL AND lease_until<=` + now + `) LIMIT 1`},
-		{[]string{"_kora_outbox", "_kora_outbox_receipt"}, `SELECT 1 FROM _kora_outbox o WHERE (o.event_type LIKE 'kora.%.after!_insert' ESCAPE '!' OR o.event_type LIKE 'kora.%.after!_save' ESCAPE '!' OR o.event_type LIKE 'kora.%.after!_delete' ESCAPE '!' OR o.event_type LIKE 'kora.%.after!_submit' ESCAPE '!' OR o.event_type LIKE 'kora.%.after!_cancel' ESCAPE '!') AND NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name='engine-webhooks-v1' AND r.event_id=o.id) LIMIT 1`},
-		{[]string{"_kora_outbox", "_kora_outbox_receipt", "_kora_workflow_subscription", "_kora_workflow_instance"}, `SELECT 1 FROM _kora_outbox o JOIN _kora_workflow_subscription sub ON sub.event_type=o.event_type JOIN _kora_workflow_instance i ON i.tenant_id=sub.tenant_id AND i.id=sub.instance_id AND i.current_step=sub.step_id AND i.status='waiting' WHERE NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name='workflow-signals' AND r.event_id=o.id) LIMIT 1`},
-		{[]string{"_kora_workflow_instance"}, `SELECT 1 FROM _kora_workflow_instance WHERE ((status IN ('ready','retrying','running') AND (next_wake_at IS NULL OR next_wake_at<=` + now + `) AND (lease_until IS NULL OR lease_until<=` + now + `)) OR (status='waiting' AND next_wake_at IS NOT NULL AND next_wake_at<=` + now + `)) LIMIT 1`},
-		{[]string{"_kora_script_invocation"}, `SELECT 1 FROM _kora_script_invocation WHERE (status='pending' AND next_attempt_at<=` + now + `) OR (status='running' AND lease_until IS NOT NULL AND lease_until<=` + now + `) LIMIT 1`},
-		{[]string{"_kora_workflow_process_timer"}, `SELECT 1 FROM _kora_workflow_process_timer WHERE due_at<=` + now + ` LIMIT 1`},
-		{[]string{"_kora_workflow_signal", "_kora_workflow_signal_receipt", "_kora_workflow_subscription", "_kora_workflow_instance"}, `SELECT 1 FROM _kora_workflow_signal s JOIN _kora_workflow_subscription sub ON sub.tenant_id=s.tenant_id AND sub.event_type=s.event_type JOIN _kora_workflow_instance i ON i.tenant_id=sub.tenant_id AND i.id=sub.instance_id AND i.current_step=sub.step_id AND i.status='waiting' LEFT JOIN _kora_workflow_signal_receipt r ON r.tenant_id=s.tenant_id AND r.event_id=s.event_id AND r.instance_id=i.id WHERE r.event_id IS NULL LIMIT 1`},
-		{[]string{"_kora_request"}, `SELECT 1 FROM _kora_request WHERE status='pending' AND due_at IS NOT NULL AND due_at<=` + now + ` LIMIT 1`},
-		{[]string{"_kora_notification_delivery"}, `SELECT 1 FROM _kora_notification_delivery WHERE (status='pending' AND available_at<=` + now + `) OR (status='sending' AND lease_until<=` + now + `) LIMIT 1`},
+		{[]string{"_kora_schedule_definition"}, `SELECT 1 FROM _kora_schedule_definition WHERE next_run_at<=` + now + ` LIMIT 1`, nil},
+		{[]string{"_kora_schedule_occurrence"}, `SELECT 1 FROM _kora_schedule_occurrence WHERE state='pending' OR (state='running' AND lease_until IS NOT NULL AND lease_until<=` + now + `) LIMIT 1`, nil},
+		{[]string{"_kora_schedule_occurrence"}, `SELECT 1 FROM _kora_schedule_occurrence WHERE state='pending' AND scheduled_at<=` + now + ` LIMIT 1`, nil},
+		{[]string{"_kora_outbox"}, `SELECT 1 FROM _kora_outbox WHERE (status IN ('pending','blocked') AND (next_attempt_at IS NULL OR next_attempt_at<=` + now + `)) OR (status='publishing' AND lease_until IS NOT NULL AND lease_until<=` + now + `) LIMIT 1`, nil},
+		{[]string{"_kora_outbox", "_kora_outbox_receipt"}, `SELECT 1 FROM _kora_outbox o WHERE (o.event_type LIKE 'kora.%.after!_insert' ESCAPE '!' OR o.event_type LIKE 'kora.%.after!_save' ESCAPE '!' OR o.event_type LIKE 'kora.%.after!_delete' ESCAPE '!' OR o.event_type LIKE 'kora.%.after!_submit' ESCAPE '!' OR o.event_type LIKE 'kora.%.after!_cancel' ESCAPE '!') AND NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name='engine-webhooks-v1' AND r.event_id=o.id) LIMIT 1`, nil},
+		{[]string{"_kora_outbox", "_kora_outbox_receipt", "_kora_workflow_subscription", "_kora_workflow_instance"}, `SELECT 1 FROM _kora_outbox o JOIN _kora_workflow_subscription sub ON sub.event_type=o.event_type JOIN _kora_workflow_instance i ON i.tenant_id=sub.tenant_id AND i.id=sub.instance_id AND i.current_step=sub.step_id AND i.status='waiting' WHERE NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name='workflow-signals' AND r.event_id=o.id) LIMIT 1`, nil},
+		{[]string{"_kora_workflow_instance"}, `SELECT 1 FROM _kora_workflow_instance WHERE ((status IN ('ready','retrying','running') AND (next_wake_at IS NULL OR next_wake_at<=` + now + `) AND (lease_until IS NULL OR lease_until<=` + now + `)) OR (status='waiting' AND next_wake_at IS NOT NULL AND next_wake_at<=` + now + `)) LIMIT 1`, nil},
+		{[]string{"_kora_script_invocation"}, `SELECT 1 FROM _kora_script_invocation WHERE (status='pending' AND next_attempt_at<=` + now + `) OR (status='running' AND lease_until IS NOT NULL AND lease_until<=` + now + `) LIMIT 1`, nil},
+		{[]string{"_kora_workflow_process_timer"}, `SELECT 1 FROM _kora_workflow_process_timer WHERE due_at<=` + now + ` LIMIT 1`, nil},
+		{[]string{"_kora_workflow_signal", "_kora_workflow_signal_receipt", "_kora_workflow_subscription", "_kora_workflow_instance"}, `SELECT 1 FROM _kora_workflow_signal s JOIN _kora_workflow_subscription sub ON sub.tenant_id=s.tenant_id AND sub.event_type=s.event_type JOIN _kora_workflow_instance i ON i.tenant_id=sub.tenant_id AND i.id=sub.instance_id AND i.current_step=sub.step_id AND i.status='waiting' LEFT JOIN _kora_workflow_signal_receipt r ON r.tenant_id=s.tenant_id AND r.event_id=s.event_id AND r.instance_id=i.id WHERE r.event_id IS NULL LIMIT 1`, nil},
+		{[]string{"_kora_request"}, `SELECT 1 FROM _kora_request WHERE status='pending' AND due_at IS NOT NULL AND due_at<=` + now + ` LIMIT 1`, nil},
+		{[]string{"_kora_notification_delivery"}, `SELECT 1 FROM _kora_notification_delivery WHERE (status='pending' AND available_at<=` + now + `) OR (status='sending' AND lease_until<=` + now + `) LIMIT 1`, nil},
+		{[]string{"_kora_fact_rebuild_job"}, `SELECT 1 FROM _kora_fact_rebuild_job WHERE (status='queued' AND (lease_until IS NULL OR lease_until<=` + now + `)) OR (status='running' AND lease_until<=` + now + `) LIMIT 1`, nil},
+		{[]string{"_kora_fact_dirty"}, `SELECT 1 FROM _kora_fact_dirty WHERE lease_at IS NULL OR lease_at<=` + dialect.NowMinusSeconds() + ` LIMIT 1`, []any{int(facts.RefreshLease / time.Second)}},
 	}
 	needed := make(map[string]struct{})
 	for _, check := range checks {
@@ -510,7 +514,7 @@ func hasDueTenantWork(ctx context.Context, database *sql.DB, dialect db.Dialect,
 			continue
 		}
 		var one int
-		err = database.QueryRowContext(ctx, check.query).Scan(&one)
+		err = database.QueryRowContext(ctx, db.Rebind(dialect, check.query), check.args...).Scan(&one)
 		if err == nil {
 			return true, nil
 		}
