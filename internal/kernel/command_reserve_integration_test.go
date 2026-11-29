@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/asenawritescode/kora/contract"
 	"github.com/asenawritescode/kora/internal/configstore"
 	"github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/disposabledb"
@@ -202,6 +203,49 @@ func TestReserveNumbersReplayKeepsOneBlock(t *testing.T) {
 			mustComplete(t, fresh)
 			if n := blockCount(); n != 2 {
 				t.Fatalf("after a new key: %d blocks, want 2", n)
+			}
+		})
+	}
+}
+
+const reserveWithoutSeriesYAML = `
+name: reserve_without_series
+namespace: pos
+version: 1
+input:
+  record: Till Session
+  extra:
+    till_session: {type: string, required: true}
+transaction:
+  - as: block
+    reserve: {record: Till Session, owner: $input.till_session, size: 5}
+output:
+  reference: $steps.block.name
+`
+
+// TestReserveWithoutNamingSeriesIsValidationFailure proves a reserve step on a
+// doctype with no naming series is refused as a validation failure that names
+// the cause, not as a dependency outage, on both dialects.
+func TestReserveWithoutNamingSeriesIsValidationFailure(t *testing.T) {
+	cases := []struct{ driver, env string }{
+		{"mysql", "KORA_KERNEL_DISPOSABLE_MYSQL_DSN"},
+		{"postgres", "KORA_KERNEL_DISPOSABLE_POSTGRES_DSN"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.driver, func(t *testing.T) {
+			s := newReserveFixture(t, tc.driver, tc.env)
+			defer s.DB.Close()
+			k := newKernel(s)
+			k.Commands = kernel.NewCommandRegistry()
+			mustRegister(t, k, reserveWithoutSeriesYAML)
+
+			payload, _ := json.Marshal(map[string]any{"data": map[string]any{"till_session": "till-no-series"}})
+			res := exec(t, s, k, kernel.Operation{Command: "pos.reserve_without_series", Payload: payload, Context: opCtx(s.Name, "Administrator")})
+			if res.Error == nil || res.Error.Type != contract.CodeValidationFailed {
+				t.Fatalf("result error = %+v, want %s", res.Error, contract.CodeValidationFailed)
+			}
+			if !strings.Contains(string(res.Error.Details), "naming series") {
+				t.Fatalf("details = %s, want the naming series cause", res.Error.Details)
 			}
 		})
 	}
