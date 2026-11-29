@@ -1,12 +1,16 @@
 package kernel
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/asenawritescode/kora/contract"
 	"github.com/asenawritescode/kora/internal/db"
+	"github.com/asenawritescode/kora/internal/doctype"
 	"github.com/asenawritescode/kora/internal/orm"
 	"github.com/lib/pq"
 )
@@ -72,6 +76,62 @@ func TestWrapORMErrorFirstDatabaseErrorDecides(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := wrapORMError(tt.err, tt.dialect).Type; got != tt.want {
 				t.Fatalf("classified as %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestWrapORMErrorReportsDoctypeValidationAsValidationFailure covers the
+// validation errors the ORM returns bare from command steps, such as a reserve
+// on a doctype without a naming series. They must not read as an outage.
+func TestWrapORMErrorReportsDoctypeValidationAsValidationFailure(t *testing.T) {
+	noSeries := &doctype.ValidationError{Type: "NamingSeries", Message: "doctype has no naming series", DocType: "Sale"}
+	duplicate := fmt.Errorf("%w: %w", orm.ErrDuplicate, &doctype.ValidationError{Type: "Unique", Message: "serial already used", Field: "serial", DocType: "Sale"})
+	tests := []struct {
+		name string
+		err  error
+		want contract.Code
+	}{
+		{"bare validation error", noSeries, contract.CodeValidationFailed},
+		{"validation error collection", doctype.ValidationErrors{noSeries}, contract.CodeValidationFailed},
+		{"wrapped validation error", fmt.Errorf("reserve: %w", noSeries), contract.CodeValidationFailed},
+		{"duplicate keeps conflict", duplicate, contract.CodeConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := wrapORMError(tt.err, &db.PostgresDialect{})
+			if got.Type != tt.want {
+				t.Fatalf("classified as %s, want %s", got.Type, tt.want)
+			}
+		})
+	}
+	got := wrapORMError(noSeries, &db.PostgresDialect{})
+	if !strings.Contains(string(got.Details), "doctype has no naming series") {
+		t.Fatalf("details = %s, want the validation message", got.Details)
+	}
+}
+
+// TestWrapORMErrorLogsOnlyPersistenceFailures checks that the one generic
+// dependency error is logged, and the classified errors are not.
+func TestWrapORMErrorLogsOnlyPersistenceFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		logged bool
+	}{
+		{"persistence failure", errors.New("connection reset"), true},
+		{"validation", &doctype.ValidationError{Type: "NamingSeries", Message: "doctype has no naming series"}, false},
+		{"not found", orm.ErrNotFound, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			_ = wrapORMError(tt.err, &db.PostgresDialect{}) // only the log line is under test
+			if got := strings.Contains(buf.String(), "record persistence failed"); got != tt.logged {
+				t.Fatalf("logged = %v, want %v; log: %q", got, tt.logged, buf.String())
 			}
 		})
 	}

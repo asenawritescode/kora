@@ -3,6 +3,7 @@ package kernel
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/asenawritescode/kora/contract"
@@ -29,7 +30,7 @@ func wrapORMError(err error, dialect db.Dialect) *contract.Error {
 	switch {
 	case errors.Is(err, orm.ErrDuplicate):
 		return duplicateError(err)
-	case errors.Is(err, orm.ErrValidation):
+	case errors.Is(err, orm.ErrValidation), hasDoctypeValidation(err):
 		return ormValidationError(err)
 	case errors.Is(err, orm.ErrNotFound):
 		return contract.NewError(contract.CodeNotFound, "document not found or access denied")
@@ -38,8 +39,18 @@ func wrapORMError(err error, dialect db.Dialect) *contract.Error {
 		// one to report. This one is not a dependency outage.
 		return contract.NewError(contract.CodeInternal, "record persistence aborted by an earlier failed statement")
 	default:
+		slog.Error("record persistence failed", "error", err)
 		return contract.NewError(contract.CodeDependencyUnavailable, "record persistence failed")
 	}
+}
+
+// hasDoctypeValidation reports whether err carries a doctype validation error
+// returned bare by the ORM (for example a naming-series refusal), which is not
+// wrapped with orm.ErrValidation.
+func hasDoctypeValidation(err error) bool {
+	var fieldErr *doctype.ValidationError
+	var fieldErrs doctype.ValidationErrors
+	return errors.As(err, &fieldErr) || errors.As(err, &fieldErrs)
 }
 
 func wrapExpectedVersionORMError(err error, op Operation, dialect db.Dialect) *contract.Error {
@@ -92,6 +103,10 @@ func ormValidationError(err error) *contract.Error {
 	var fieldErr *doctype.ValidationError
 	if errors.As(err, &fieldErr) {
 		return validationContractError(doctype.ValidationErrors{fieldErr})
+	}
+	var fieldErrs doctype.ValidationErrors
+	if errors.As(err, &fieldErrs) {
+		return validationContractError(fieldErrs)
 	}
 	return contract.NewError(contract.CodeValidationFailed, "record validation failed")
 }
