@@ -12,6 +12,7 @@ import (
 
 	"github.com/asenawritescode/kora/contract"
 	"github.com/asenawritescode/kora/internal/db"
+	"github.com/asenawritescode/kora/internal/facts"
 	"github.com/asenawritescode/kora/internal/natsprovider"
 	knet "github.com/asenawritescode/kora/internal/net"
 	"github.com/asenawritescode/kora/internal/site"
@@ -90,28 +91,35 @@ func (l *durableWakeLedger) record(ctx context.Context, tenant contract.TenantID
 
 // durableDueProbe is one time-based column of durable work. The expression is
 // evaluated with {now} replaced by the database clock; NULL in an expression
-// with COALESCE means due immediately.
+// with COALESCE means due immediately. offset is added to the earliest value
+// in Go, for a column that stores a lease start and not its expiry.
 type durableDueProbe struct {
-	table string
-	expr  string
-	where string
+	table  string
+	expr   string
+	where  string
+	offset time.Duration
 }
 
 var durableDueProbes = []durableDueProbe{
-	{"_kora_schedule_definition", "next_run_at", "next_run_at IS NOT NULL"},
-	{"_kora_schedule_occurrence", "scheduled_at", "state='pending'"},
-	{"_kora_schedule_occurrence", "lease_until", "state='running'"},
-	{"_kora_outbox", "COALESCE(next_attempt_at,{now})", "status IN ('pending','blocked')"},
-	{"_kora_outbox", "lease_until", "status='publishing'"},
-	{"_kora_workflow_instance", "COALESCE(next_wake_at,{now})", "status IN ('ready','retrying','running')"},
-	{"_kora_workflow_instance", "next_wake_at", "status='waiting' AND next_wake_at IS NOT NULL"},
-	{"_kora_workflow_instance", "lease_until", "status IN ('ready','retrying','running')"},
-	{"_kora_script_invocation", "COALESCE(next_attempt_at,{now})", "status='pending'"},
-	{"_kora_script_invocation", "lease_until", "status='running'"},
-	{"_kora_workflow_process_timer", "due_at", "due_at IS NOT NULL"},
-	{"_kora_request", "due_at", "status='pending'"},
-	{"_kora_notification_delivery", "COALESCE(available_at,{now})", "status='pending'"},
-	{"_kora_notification_delivery", "lease_until", "status='sending'"},
+	{"_kora_schedule_definition", "next_run_at", "next_run_at IS NOT NULL", 0},
+	{"_kora_schedule_occurrence", "scheduled_at", "state='pending'", 0},
+	{"_kora_schedule_occurrence", "lease_until", "state='running'", 0},
+	{"_kora_outbox", "COALESCE(next_attempt_at,{now})", "status IN ('pending','blocked')", 0},
+	{"_kora_outbox", "lease_until", "status='publishing'", 0},
+	{"_kora_workflow_instance", "COALESCE(next_wake_at,{now})", "status IN ('ready','retrying','running')", 0},
+	{"_kora_workflow_instance", "next_wake_at", "status='waiting' AND next_wake_at IS NOT NULL", 0},
+	{"_kora_workflow_instance", "lease_until", "status IN ('ready','retrying','running')", 0},
+	{"_kora_script_invocation", "COALESCE(next_attempt_at,{now})", "status='pending'", 0},
+	{"_kora_script_invocation", "lease_until", "status='running'", 0},
+	{"_kora_workflow_process_timer", "due_at", "due_at IS NOT NULL", 0},
+	{"_kora_request", "due_at", "status='pending'", 0},
+	{"_kora_notification_delivery", "COALESCE(available_at,{now})", "status='pending'", 0},
+	{"_kora_notification_delivery", "lease_until", "status='sending'", 0},
+	{"_kora_fact_rebuild_job", "COALESCE(lease_until,{now})", "status='queued'", 0},
+	{"_kora_fact_rebuild_job", "lease_until", "status='running'", 0},
+	// lease_at is the lease start. Unleased markers are due now, which
+	// hasDueTenantWork reports; this probe covers the leased ones.
+	{"_kora_fact_dirty", "lease_at", "lease_at IS NOT NULL", facts.RefreshLease},
 }
 
 // durableNextDue reports the earliest time-based durable work of one tenant,
@@ -144,8 +152,9 @@ func durableNextDue(ctx context.Context, database *sql.DB, dialect db.Dialect) (
 		if err := stamp.Scan(raw); err != nil {
 			return time.Time{}, false, fmt.Errorf("parse next due in %s: %w", probe.table, err)
 		}
-		if !found || stamp.Time.Before(next) {
-			next, found = stamp.Time, true
+		due := stamp.Time.Add(probe.offset)
+		if !found || due.Before(next) {
+			next, found = due, true
 		}
 	}
 	return next, found, nil
