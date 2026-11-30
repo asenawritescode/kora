@@ -542,16 +542,16 @@ ON CONFLICT(id) DO UPDATE SET
 	return err
 }
 
-func LoadRun(ctx context.Context, db *sql.DB, runID string) (RunRecord, error) {
-	if db == nil {
-		return RunRecord{}, fmt.Errorf("run store unavailable")
-	}
+// rowScanner is the part of *sql.Row and *sql.Rows that scanRunRecord reads a run from.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanRunRecord reads one run row in the column order of runColumns.
+func scanRunRecord(row rowScanner) (RunRecord, error) {
 	var rec RunRecord
 	var createdAt, updatedAt, completedAt, cancelledAt, retentionExpiresAt sqlTime
-	err := (aiSQL{db}).QueryRowContext(ctx, `
-SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at
-FROM _kora_ai_run
-WHERE id = ?`, runID).Scan(
+	err := row.Scan(
 		&rec.ID, &rec.Site, &rec.RequestedBy, &rec.ConversationID, &rec.Channel, &rec.Status, &rec.Model, &rec.Provider, &rec.CurrentStepID, &rec.Summary, &rec.InputMessage, &rec.OutputMessage, &rec.ErrorMessage, &rec.CancelReason, &rec.ResumeToken, &createdAt, &updatedAt, &completedAt, &cancelledAt, &retentionExpiresAt,
 	)
 	if err != nil {
@@ -563,6 +563,16 @@ WHERE id = ?`, runID).Scan(
 	rec.CancelledAt = timeFromNull(cancelledAt)
 	rec.RetentionExpiresAt = timeFromNull(retentionExpiresAt)
 	return rec, nil
+}
+
+// runColumns are the run columns every run read selects, in scanRunRecord's order.
+const runColumns = "id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at"
+
+func LoadRun(ctx context.Context, db *sql.DB, runID string) (RunRecord, error) {
+	if db == nil {
+		return RunRecord{}, fmt.Errorf("run store unavailable")
+	}
+	return scanRunRecord((aiSQL{db}).QueryRowContext(ctx, "SELECT "+runColumns+" FROM _kora_ai_run WHERE id = ?", runID))
 }
 
 // MessageRecord is one durable transcript entry. A zero Kind means "message"

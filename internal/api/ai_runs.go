@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/asenawritescode/kora/internal/api/ai"
@@ -17,6 +18,101 @@ type aiCancelRequest struct {
 
 type aiResumeRequest struct {
 	ResumeToken string `json:"resume_token"`
+}
+
+// aiRunListItem is one run in GET /api/v1/ai/runs.
+type aiRunListItem struct {
+	ID          string     `json:"id"`
+	Status      string     `json:"status"`
+	CreatedAt   time.Time  `json:"created_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+	CancelledAt *time.Time `json:"cancelled_at"`
+	Summary     string     `json:"summary"`
+	AskedBy     string     `json:"asked_by"`
+	ApprovedBy  []string   `json:"approved_by"`
+}
+
+const (
+	runListDefaultLimit = 20
+	runListMaxLimit     = 100
+)
+
+// runPageParams reads limit and offset of the run list. Absent values take the defaults. A value that is not an
+// integer, a limit outside 1..100 and a negative offset are refused.
+func runPageParams(c *gin.Context) (limit, offset int, ok bool) {
+	limit = runListDefaultLimit
+	if raw, present := c.GetQuery("limit"); present {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > runListMaxLimit {
+			return 0, 0, false
+		}
+		limit = n
+	}
+	if raw, present := c.GetQuery("offset"); present {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return 0, 0, false
+		}
+		offset = n
+	}
+	return limit, offset, true
+}
+
+// HandleAIListRuns lists the verified caller's AI runs in this site, newest first, one page at a time.
+func (h *Handler) HandleAIListRuns(c *gin.Context) {
+	owner, verified := requestUserID(c)
+	if !verified {
+		writeError(c, http.StatusUnauthorized, "auth.execution_required", "Verified execution identity is required.", nil)
+		return
+	}
+	limit, offset, ok := runPageParams(c)
+	if !ok {
+		writeError(c, http.StatusBadRequest, "ai_run.invalid_page", "limit must be 1 to 100 and offset must be 0 or more.", nil)
+		return
+	}
+	tx := h.siteTx(c)
+	if err := ai.EnsureAIRunTables(c.Request.Context(), tx.DB, tx.Dialect); err != nil {
+		writeError(c, http.StatusInternalServerError, "ai_run.failed", err.Error(), nil)
+		return
+	}
+	ctx := ai.WithDialect(c.Request.Context(), tx.Dialect)
+	site := c.GetString("site_name")
+	runs, total, err := ai.ListOwnedRuns(ctx, tx.DB, site, owner, limit, offset)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "ai_run.failed", err.Error(), nil)
+		return
+	}
+	ids := make([]string, 0, len(runs))
+	for _, rec := range runs {
+		ids = append(ids, rec.ID)
+	}
+	approvals, err := ai.ApprovedByRuns(ctx, tx.DB, site, ids)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "ai_run.failed", err.Error(), nil)
+		return
+	}
+	items := make([]aiRunListItem, 0, len(runs))
+	for _, rec := range runs {
+		items = append(items, aiRunListItem{
+			ID:          rec.ID,
+			Status:      rec.Status,
+			CreatedAt:   rec.CreatedAt,
+			CompletedAt: ai.RunTimes(rec.CompletedAt),
+			CancelledAt: ai.RunTimes(rec.CancelledAt),
+			Summary:     ai.RunListSummary(rec),
+			AskedBy:     rec.RequestedBy,
+			ApprovedBy:  approvedOrEmpty(approvals[rec.ID]),
+		})
+	}
+	c.JSON(http.StatusOK, Response{Data: items, Meta: &Meta{Total: total}})
+}
+
+// approvedOrEmpty keeps approved_by a JSON array when a run has no granted approval.
+func approvedOrEmpty(users []string) []string {
+	if users == nil {
+		return []string{}
+	}
+	return users
 }
 
 type aiApprovalListItem struct {
