@@ -998,9 +998,23 @@ func packScriptSnapshot(pack, path string, data []byte) *doctype.ScriptSnapshot 
 // packLibraryDir is the scripts/ subdirectory whose files are library scripts.
 const packLibraryDir = "lib"
 
+// packScriptPath is a script file path inside a pack, as the pack stores it.
+type packScriptPath string
+
+// flat drops the components/<ns>/ segment that Cloud inserts into a composed
+// template's scripts, so a component file parses like scripts/<DocType>/<event>.js.
+// Any other shape is returned unchanged.
+func (p packScriptPath) flat() string {
+	parts := strings.Split(filepath.ToSlash(string(p)), "/")
+	if len(parts) < 4 || parts[0] != "scripts" || parts[1] != "components" || parts[2] == "" {
+		return string(p)
+	}
+	return strings.Join(append([]string{"scripts"}, parts[3:]...), "/")
+}
+
 // packLibraryName reports whether path is scripts/lib/<name>.js and returns <name>.
 func packLibraryName(path string) (string, bool) {
-	parts := strings.Split(filepath.ToSlash(path), "/")
+	parts := strings.Split(filepath.ToSlash(packScriptPath(path).flat()), "/")
 	if len(parts) != 3 || parts[0] != "scripts" || parts[1] != packLibraryDir || !strings.HasSuffix(parts[2], ".js") {
 		return "", false
 	}
@@ -1012,11 +1026,12 @@ func packLibraryRowName(name string) string {
 	return "lib_" + name
 }
 
-// packScriptBinding supports an explicit scripts/<DocType>/<event>.js path.
+// packScriptBinding supports an explicit scripts/<DocType>/<event>.js path, also
+// inside a composed template's scripts/components/<ns>/ tree.
 // Flat scripts/<name>.js packages keep their historic unbound metadata, and
 // scripts/lib/ holds libraries, which are never bound to a doctype.
 func packScriptBinding(path string) (doctypeName, eventName string) {
-	parts := strings.Split(filepath.ToSlash(path), "/")
+	parts := strings.Split(filepath.ToSlash(packScriptPath(path).flat()), "/")
 	if len(parts) != 3 || parts[0] != "scripts" || parts[1] == "" || parts[1] == packLibraryDir {
 		return "", ""
 	}
