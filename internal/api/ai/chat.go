@@ -452,7 +452,9 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 		out = runIDFailure(err)
 		return
 	}
-	requestCtx, endTurn := trackTurn(requestCtx, runID)
+	// Only the provider call runs on turnCtx, so Stop ends it at once; store writes, tools and the budget release keep
+	// requestCtx and finish even after a cancel.
+	turnCtx, endTurn := trackTurn(requestCtx, runID)
 	defer endTurn()
 	subjectKey := ConversationSubjectKey(currentUser, req.Context)
 	auditCtx := enrichAuditContext(requestCtx, currentUser, turn.SessionID, turn.CorrelationID, turn.IdempotencyKey)
@@ -534,7 +536,7 @@ loop:
 		stepID := ulid.Make().String()
 		startRound(requestCtx, tx.DB, runBase, stepID, round+1)
 		aiResp, err := callAIWithRetry(providerCall{
-			Ctx:     requestCtx,
+			Ctx:     turnCtx,
 			BaseURL: baseURL,
 			APIKey:  apiKey,
 			Body:    aiBody,
@@ -543,7 +545,7 @@ loop:
 			Record:  recordProviderAttempts(auditCtx, tx.DB, contract.UsageEvent{Channel: turn.channel(), RunID: runID, Site: siteName, Model: model, Provider: providerKey}),
 		})
 		if err != nil {
-			if interruptedRun(requestCtx, tx.DB, runID) {
+			if interruptedRun(turnCtx, tx.DB, runID) {
 				out = cancelledOutcome(runID)
 				return
 			}

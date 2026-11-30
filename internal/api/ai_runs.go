@@ -140,7 +140,7 @@ func ownedRun(c *gin.Context, tx *orm.TxManager, runID string) (ai.RunRecord, bo
 		writeError(c, http.StatusUnauthorized, "auth.execution_required", "Verified execution identity is required.", nil)
 		return ai.RunRecord{}, false
 	}
-	rec, err := ai.LoadOwnedRun(c.Request.Context(), tx.DB, c.GetString("site_name"), owner, runID)
+	rec, err := ai.LoadOwnedRun(ai.WithDialect(c.Request.Context(), tx.Dialect), tx.DB, c.GetString("site_name"), owner, runID)
 	if err != nil {
 		writeRunLoadError(c, err)
 		return ai.RunRecord{}, false
