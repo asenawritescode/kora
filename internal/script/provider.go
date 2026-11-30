@@ -12,6 +12,12 @@ type DocProvider interface {
 	DeleteDoc(doctype, name string) error
 }
 
+// CurrencyProvider is optionally implemented by a KoraProvider that can read the tenant shop
+// currency. Without it kora.siteCurrency() answers the default currency.
+type CurrencyProvider interface {
+	SiteCurrency() (string, error)
+}
+
 // DocTypeChecker is optionally implemented by a DocProvider that can tell whether a
 // record type is installed. It is a separate interface so DocProvider fakes need no change.
 type DocTypeChecker interface {

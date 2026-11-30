@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/asenawritescode/kora/contract"
+	"github.com/asenawritescode/kora/internal/tenantcurrency"
 )
 
 // koraOps carries out the kora.* calls of one execution, independent of the JS engine.
@@ -76,6 +77,19 @@ func (o *koraOps) getList(doctype string, opts map[string]any) ([]any, error) {
 	}
 	out, _ := jsValue(docs).([]any) // jsValue of a slice is always a slice
 	return out, nil
+}
+
+// siteCurrency returns the tenant shop currency; without a CurrencyProvider it is the default.
+func (o *koraOps) siteCurrency() (string, error) {
+	provider, ok := o.docs.(CurrencyProvider)
+	if !ok {
+		return tenantcurrency.Default, nil
+	}
+	code, err := provider.SiteCurrency()
+	if err != nil {
+		return "", fmt.Errorf("kora.siteCurrency() failed: %w", err)
+	}
+	return code, nil
 }
 
 // hasDocType reports whether the record type is installed. Without a DocTypeChecker it is false.

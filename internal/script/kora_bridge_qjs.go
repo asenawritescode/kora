@@ -87,6 +87,13 @@ var koraCalls = map[string]koraCall{
 		}
 		return o.getList(doctype, opts)
 	},
+	"siteCurrency": func(o *koraOps, a *hostArgs) (any, error) {
+		if err := a.check(); err != nil {
+			return nil, err
+		}
+		code, err := o.siteCurrency()
+		return code, err
+	},
 	"hasDocType": func(o *koraOps, a *hostArgs) (any, error) {
 		doctype := a.str(0)
 		if err := a.check(); err != nil {

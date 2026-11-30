@@ -57,6 +57,15 @@ func (api *koraAPI) buildObject(vm *goja.Runtime) goja.Value {
 		return vm.ToValue(doc)
 	})
 
+	// kora.siteCurrency() → the tenant shop currency code (KES when none is stored)
+	obj.Set("siteCurrency", func(call goja.FunctionCall) goja.Value {
+		code, err := api.ops.siteCurrency()
+		if err != nil {
+			panic(vm.ToValue(err.Error()))
+		}
+		return vm.ToValue(code)
+	})
+
 	// kora.hasDocType(doctype) → boolean; reveals only whether the record type is installed
 	obj.Set("hasDocType", func(call goja.FunctionCall) goja.Value { return api.hasDocType(vm, call) })
 
