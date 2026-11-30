@@ -31,6 +31,8 @@ type ChatRequest struct {
 	Model        string      `json:"model,omitempty"` // override default model
 	Context      ChatContext `json:"context,omitempty"`
 	DisableTools bool        `json:"disable_tools,omitempty"` // allow safe planning without workspace mutations
+	// RunID is the id the client chose for the run, a ULID no run uses yet. Empty lets the engine choose.
+	RunID string `json:"run_id,omitempty"`
 }
 
 // ChatContext carries lightweight UI context from the workspace shell.
@@ -398,7 +400,11 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 	if len(req.Context.ThreadID) > 100 {
 		return failOutcome(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid conversation identifier."}})
 	}
-	runID := ulid.Make().String()
+	runID, err := chooseRunID(requestCtx, tx.DB, req.RunID)
+	if err != nil {
+		out = runIDFailure(err)
+		return
+	}
 	subjectKey := ConversationSubjectKey(currentUser, req.Context)
 	auditCtx := enrichAuditContext(requestCtx, currentUser, turn.SessionID, turn.CorrelationID, turn.IdempotencyKey)
 
@@ -435,7 +441,7 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 	}
 	conversationID, transcript := conv.ID, conv.Transcript
 	turnContext := turnContextMessage(businessDayBlurb(requestCtx, tx.DB, tx.Dialect, siteName, time.Now()), pageContextBlurb(req.Context), followUpBlurb(conv.LastQuestion), turnPreviewsContext(requestCtx, turn, conversationID), channelReplyStyle(turn.Channel))
-	if err := UpsertRun(requestCtx, tx.DB, RunRecord{
+	if err := InsertRun(requestCtx, tx.DB, RunRecord{
 		ID:             runID,
 		Site:           siteName,
 		RequestedBy:    currentUser,
@@ -446,7 +452,7 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 		Model:          model,
 		Provider:       providerKey,
 	}); err != nil {
-		out = failOutcome(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "Unable to persist AI run."}})
+		out = runIDFailure(err)
 		return
 	}
 	if err := AppendConversationMessage(requestCtx, tx.DB, MessageRecord{Site: siteName, ConversationID: conversationID, RunID: runID, Role: "user", Content: req.Message, Kind: "message"}); err != nil {

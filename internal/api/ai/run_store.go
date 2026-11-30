@@ -391,6 +391,38 @@ WHERE id = ?`, conversationID).Scan(
 	return rec, nil
 }
 
+// runInsertColumns and runInsertPlaceholders name the columns of a run row, shared by InsertRun and UpsertRun.
+const (
+	runInsertColumns      = "id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at"
+	runInsertPlaceholders = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+)
+
+func runInsertArgs(rec RunRecord, now time.Time) []any {
+	return []any{rec.ID, rec.Site, rec.RequestedBy, rec.ConversationID, rec.Channel, rec.Status, rec.Model, rec.Provider, rec.CurrentStepID, rec.Summary, rec.InputMessage, rec.OutputMessage, rec.ErrorMessage, rec.CancelReason, rec.ResumeToken, now, now, nullTime(rec.CompletedAt), nullTime(rec.CancelledAt), nullTime(rec.RetentionExpiresAt)}
+}
+
+// InsertRun stores rec as a new run. Unlike UpsertRun it never touches an existing run: a reused id fails with a
+// unique violation (kdb.IsUniqueViolation).
+func InsertRun(ctx context.Context, db *sql.DB, rec RunRecord) error {
+	if db == nil {
+		return fmt.Errorf("run store unavailable")
+	}
+	if rec.Channel == "" {
+		rec.Channel = chatChannel
+	}
+	_, err := (aiSQL{db}).ExecContext(ctx, "INSERT INTO _kora_ai_run ("+runInsertColumns+") VALUES ("+runInsertPlaceholders+")", runInsertArgs(rec, time.Now().UTC())...)
+	return err
+}
+
+// runExists reports whether a run with runID is stored, in any site.
+func runExists(ctx context.Context, db *sql.DB, runID string) (bool, error) {
+	var count int
+	err := (aiSQL{db}).QueryRowContext(ctx, `SELECT COUNT(1) FROM _kora_ai_run WHERE id = ?`, runID).Scan(&count)
+	return count > 0, err
+}
+
+// UpsertRun stores rec, replacing the mutable columns of an existing run with the same id. The requested_by column
+// is written on insert only.
 func UpsertRun(ctx context.Context, db *sql.DB, rec RunRecord) error {
 	if db == nil {
 		return nil
@@ -402,10 +434,7 @@ func UpsertRun(ctx context.Context, db *sql.DB, rec RunRecord) error {
 	if rec.Channel == "" {
 		rec.Channel = chatChannel
 	}
-	_, err := (aiSQL{db}).ExecContext(ctx, `
-INSERT INTO _kora_ai_run (
-	id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := (aiSQL{db}).ExecContext(ctx, "INSERT INTO _kora_ai_run ("+runInsertColumns+") VALUES ("+runInsertPlaceholders+`)
 ON CONFLICT(id) DO UPDATE SET
 	site=excluded.site,
 	conversation_id=excluded.conversation_id,
@@ -423,9 +452,7 @@ ON CONFLICT(id) DO UPDATE SET
 	updated_at=excluded.updated_at,
 	completed_at=excluded.completed_at,
 	cancelled_at=excluded.cancelled_at,
-	retention_expires_at=excluded.retention_expires_at`,
-		rec.ID, rec.Site, rec.RequestedBy, rec.ConversationID, rec.Channel, rec.Status, rec.Model, rec.Provider, rec.CurrentStepID, rec.Summary, rec.InputMessage, rec.OutputMessage, rec.ErrorMessage, rec.CancelReason, rec.ResumeToken, now, now, nullTime(rec.CompletedAt), nullTime(rec.CancelledAt), nullTime(rec.RetentionExpiresAt),
-	)
+	retention_expires_at=excluded.retention_expires_at`, runInsertArgs(rec, now)...)
 	return err
 }
 
