@@ -141,15 +141,136 @@ func ownedRun(c *gin.Context, tx *orm.TxManager, runID string) (ai.RunRecord, bo
 		return ai.RunRecord{}, false
 	}
 	rec, err := ai.LoadOwnedRun(c.Request.Context(), tx.DB, c.GetString("site_name"), owner, runID)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(c, http.StatusNotFound, "ai_run.not_found", "AI run not found.", nil)
-		return ai.RunRecord{}, false
-	}
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "ai_run.failed", err.Error(), nil)
+		writeRunLoadError(c, err)
 		return ai.RunRecord{}, false
 	}
 	return rec, true
+}
+
+// writeRunLoadError answers a failed run lookup: a run the caller may not see is a 404, any other error a 500.
+func writeRunLoadError(c *gin.Context, err error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(c, http.StatusNotFound, "ai_run.not_found", "AI run not found.", nil)
+		return
+	}
+	writeError(c, http.StatusInternalServerError, "ai_run.failed", err.Error(), nil)
+}
+
+// aiRunDetail is one run in GET /api/v1/ai/runs/:id: the list item plus what the run did. Raw step input and output,
+// and audit details, are not part of it.
+type aiRunDetail struct {
+	aiRunListItem
+	InputMessage  string              `json:"input_message"`
+	OutputMessage string              `json:"output_message"`
+	ErrorMessage  string              `json:"error_message"`
+	CancelReason  string              `json:"cancel_reason"`
+	Model         string              `json:"model"`
+	Provider      string              `json:"provider"`
+	CurrentStepID string              `json:"current_step_id"`
+	Steps         []aiRunStepItem     `json:"steps"`
+	Progress      aiRunProgressItem   `json:"progress"`
+	Events        []aiRunEventItem    `json:"events"`
+	Sources       []aiRunSourceItem   `json:"sources"`
+	Approvals     []aiRunApprovalItem `json:"approvals"`
+}
+
+type aiRunStepItem struct {
+	ID           string    `json:"id"`
+	StepKey      string    `json:"step_key"`
+	Status       string    `json:"status"`
+	Summary      string    `json:"summary"`
+	ToolName     string    `json:"tool_name"`
+	ErrorMessage string    `json:"error_message"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type aiRunProgressItem struct {
+	Total int `json:"total"`
+	Done  int `json:"done"`
+}
+
+type aiRunEventItem struct {
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type aiRunSourceItem struct {
+	Tool    string `json:"tool"`
+	Doctype string `json:"doctype"`
+	Name    string `json:"name"`
+}
+
+type aiRunApprovalItem struct {
+	ID          string     `json:"id"`
+	ToolName    string     `json:"tool_name"`
+	State       string     `json:"state"`
+	RequestedAt time.Time  `json:"requested_at"`
+	GrantedAt   *time.Time `json:"granted_at"`
+	GrantedBy   string     `json:"granted_by"`
+}
+
+// aiRunDetailOf maps a loaded run to its detail payload.
+func aiRunDetailOf(d ai.RunDetail) aiRunDetail {
+	rec := d.Run
+	detail := aiRunDetail{
+		aiRunListItem: aiRunListItem{
+			ID:          rec.ID,
+			Status:      rec.Status,
+			CreatedAt:   rec.CreatedAt,
+			CompletedAt: ai.RunTimes(rec.CompletedAt),
+			CancelledAt: ai.RunTimes(rec.CancelledAt),
+			Summary:     ai.RunListSummary(rec),
+			AskedBy:     rec.RequestedBy,
+			ApprovedBy:  approvedOrEmpty(d.ApprovedBy),
+		},
+		InputMessage:  rec.InputMessage,
+		OutputMessage: rec.OutputMessage,
+		ErrorMessage:  rec.ErrorMessage,
+		CancelReason:  rec.CancelReason,
+		Model:         rec.Model,
+		Provider:      rec.Provider,
+		CurrentStepID: rec.CurrentStepID,
+		Steps:         make([]aiRunStepItem, 0, len(d.Steps)),
+		Progress:      aiRunProgressItem{Total: d.Progress.Total, Done: d.Progress.Done},
+		Events:        make([]aiRunEventItem, 0, len(d.Events)),
+		Sources:       make([]aiRunSourceItem, 0, len(d.Sources)),
+		Approvals:     make([]aiRunApprovalItem, 0, len(d.Approvals)),
+	}
+	for _, step := range d.Steps {
+		detail.Steps = append(detail.Steps, aiRunStepItem{ID: step.ID, StepKey: step.StepKey, Status: step.Status, Summary: step.Summary, ToolName: step.ToolName, ErrorMessage: step.ErrorMessage, CreatedAt: step.CreatedAt, UpdatedAt: step.UpdatedAt})
+	}
+	for _, event := range d.Events {
+		detail.Events = append(detail.Events, aiRunEventItem{Kind: event.Kind, Name: event.Name, Status: event.Status, CreatedAt: event.CreatedAt})
+	}
+	for _, source := range d.Sources {
+		detail.Sources = append(detail.Sources, aiRunSourceItem{Tool: source.Tool, Doctype: source.Doctype, Name: source.Name})
+	}
+	for _, approval := range d.Approvals {
+		detail.Approvals = append(detail.Approvals, aiRunApprovalItem{ID: approval.ID, ToolName: approval.ToolName, State: approval.State, RequestedAt: approval.RequestedAt, GrantedAt: ai.RunTimes(approval.GrantedAt), GrantedBy: approval.GrantedBy})
+	}
+	return detail
+}
+
+// HandleAIRunDetail returns one run the verified caller asked for in this site, with its steps, progress, audit events,
+// sources and approvals. Any other run answers 404.
+func (h *Handler) HandleAIRunDetail(c *gin.Context) {
+	owner, verified := requestUserID(c)
+	if !verified {
+		writeError(c, http.StatusUnauthorized, "auth.execution_required", "Verified execution identity is required.", nil)
+		return
+	}
+	tx := h.siteTx(c)
+	ctx := ai.WithDialect(c.Request.Context(), tx.Dialect)
+	detail, err := ai.LoadRunDetail(ctx, tx.DB, c.GetString("site_name"), owner, c.Param("id"))
+	if err != nil {
+		writeRunLoadError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, Response{Data: aiRunDetailOf(detail)})
 }
 
 // HandleAICancel marks a durable AI run as cancelled. Only the run's requester can cancel it. A cancelled run answers

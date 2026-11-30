@@ -937,6 +937,7 @@ func RegisterRoutesOnGroup(apiGroup *gin.RouterGroup, registry *doctype.Registry
 			aiGroup.POST("/chat", handler.HandleChat)
 			aiGroup.GET("/approvals", handler.HandleAIListApprovals)
 			aiGroup.GET("/runs", handler.HandleAIListRuns)
+			aiGroup.GET("/runs/:id", handler.HandleAIRunDetail)
 			aiGroup.POST("/approvals/:id/grant", handler.HandleAIGrantApproval)
 			aiGroup.POST("/runs/:id/cancel", handler.HandleAICancel)
 			aiGroup.POST("/runs/:id/resume", handler.HandleAIResume)
