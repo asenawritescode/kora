@@ -39,6 +39,19 @@ func (s RunStatus) terminal() bool {
 	return s == RunStatusCompleted || s == RunStatusFailed || s == RunStatusCancelled
 }
 
+// LoadOwnedRun loads a run only when it belongs to site and owner asked it. Any other run, and a run with no requester
+// (a row from before requested_by existed), answers sql.ErrNoRows, so run ids do not leak across users or sites.
+func LoadOwnedRun(ctx context.Context, db *sql.DB, site, owner, runID string) (RunRecord, error) {
+	rec, err := LoadRun(ctx, db, runID)
+	if err != nil {
+		return RunRecord{}, err
+	}
+	if owner == "" || rec.Site != site || rec.RequestedBy != owner {
+		return RunRecord{}, sql.ErrNoRows
+	}
+	return rec, nil
+}
+
 // ConversationRecord is the durable server-side chat conversation state.
 type ConversationRecord struct {
 	ID                 string

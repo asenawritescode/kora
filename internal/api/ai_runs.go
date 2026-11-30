@@ -2,10 +2,12 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/asenawritescode/kora/internal/api/ai"
+	"github.com/asenawritescode/kora/internal/orm"
 	"github.com/gin-gonic/gin"
 )
 
@@ -34,28 +36,61 @@ type aiApprovalListItem struct {
 	AuthSessionID      string    `json:"auth_session_id"`
 }
 
-// HandleAICancel marks a durable AI run as cancelled.
-func (h *Handler) HandleAICancel(c *gin.Context) {
-	tx := h.siteTx(c)
-	runID := c.Param("id")
-	var req aiCancelRequest
-	_ = c.ShouldBindJSON(&req)
-	ctx := ai.WithDialect(c.Request.Context(), tx.Dialect)
-	if err := ai.CancelRun(ctx, tx.DB, runID, req.Reason); err != nil {
-		writeError(c, http.StatusNotFound, "ai_run.not_found", err.Error(), nil)
-		return
+// ownedRun resolves a run the verified caller asked for in this site. It writes the answer and reports false when the
+// run is not theirs: another user, another site, a run with no requester, or no run at all.
+func ownedRun(c *gin.Context, tx *orm.TxManager, runID string) (ai.RunRecord, bool) {
+	owner, verified := requestUserID(c)
+	if !verified {
+		writeError(c, http.StatusUnauthorized, "auth.execution_required", "Verified execution identity is required.", nil)
+		return ai.RunRecord{}, false
 	}
-	c.JSON(http.StatusOK, Response{Data: aiCancelResponse{RunID: runID, Status: "cancelled"}})
+	rec, err := ai.LoadOwnedRun(c.Request.Context(), tx.DB, c.GetString("site_name"), owner, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(c, http.StatusNotFound, "ai_run.not_found", "AI run not found.", nil)
+		return ai.RunRecord{}, false
+	}
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "ai_run.failed", err.Error(), nil)
+		return ai.RunRecord{}, false
+	}
+	return rec, true
 }
 
-// HandleAIResume transitions a durable AI run back into planning if it is not terminal.
+// HandleAICancel marks a durable AI run as cancelled. Only the run's requester can cancel it. A cancelled run answers
+// again with the same status; a completed or failed run answers 409.
+func (h *Handler) HandleAICancel(c *gin.Context) {
+	tx := h.siteTx(c)
+	var req aiCancelRequest
+	_ = c.ShouldBindJSON(&req)
+	rec, ok := ownedRun(c, tx, c.Param("id"))
+	if !ok {
+		return
+	}
+	ctx := ai.WithDialect(c.Request.Context(), tx.Dialect)
+	if err := ai.CancelRun(ctx, tx.DB, rec.ID, req.Reason); err != nil {
+		if errors.Is(err, ai.ErrRunNotCancellable) {
+			writeError(c, http.StatusConflict, "ai_run.not_cancellable", "A completed or failed AI run cannot be cancelled.", nil)
+			return
+		}
+		writeError(c, http.StatusInternalServerError, "ai_run.failed", err.Error(), nil)
+		return
+	}
+	ai.InterruptRun(rec.ID)
+	c.JSON(http.StatusOK, Response{Data: aiCancelResponse{RunID: rec.ID, Status: "cancelled"}})
+}
+
+// HandleAIResume transitions a durable AI run back into planning if it is not terminal. Only the run's requester can
+// resume it.
 func (h *Handler) HandleAIResume(c *gin.Context) {
 	tx := h.siteTx(c)
-	runID := c.Param("id")
 	var req aiResumeRequest
 	_ = c.ShouldBindJSON(&req)
+	rec, ok := ownedRun(c, tx, c.Param("id"))
+	if !ok {
+		return
+	}
 	ctx := ai.WithDialect(c.Request.Context(), tx.Dialect)
-	rec, err := ai.ResumeRun(ctx, tx.DB, runID, req.ResumeToken)
+	rec, err := ai.ResumeRun(ctx, tx.DB, rec.ID, req.ResumeToken)
 	if err != nil {
 		writeError(c, http.StatusNotFound, "ai_run.not_found", err.Error(), nil)
 		return
