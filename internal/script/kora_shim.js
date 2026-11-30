@@ -49,6 +49,9 @@
 			if (arguments.length < 1) throw "kora.getList requires at least 1 argument: doctype";
 			return call("getList", [str(doctype), isPlainObject(opts) ? opts : {}]);
 		}
+		function siteCurrency() {
+			return call("siteCurrency", []);
+		}
 		function hasDocType(doctype) {
 			if (arguments.length < 1) throw "kora.hasDocType requires 1 argument: doctype";
 			return call("hasDocType", [str(doctype)]);
@@ -96,6 +99,7 @@
 			context: setup.context,
 			now: function () { return globalThis.Date; },
 			getDoc: getDoc,
+			siteCurrency: siteCurrency,
 			hasDocType: hasDocType,
 			getList: getList,
 			saveDoc: saveDoc,

@@ -1,38 +1,19 @@
 package api
 
 import (
-	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/asenawritescode/kora/internal/tenantcurrency"
 	"github.com/asenawritescode/kora/internal/tenanttime"
 	"github.com/gin-gonic/gin"
 )
 
-// SupportedCurrencies maps each allowed tenant currency to its ISO 4217 minor
-// units (decimal places). Currency affects financial display across a tenant,
-// so arbitrary values must not reach the UI.
-var SupportedCurrencies = map[string]int{
-	"AUD": 2, "CAD": 2, "CHF": 2, "CNY": 2, "EUR": 2, "GBP": 2,
-	"GHS": 2, "INR": 2, "JPY": 0, "KES": 2, "NGN": 2, "RWF": 0,
-	"TZS": 2, "UGX": 0, "USD": 2, "ZAR": 2,
-}
-
-const defaultTenantCurrency = "KES"
-
 // tenantCurrency returns the site's configured currency, or the default when
 // none is stored.
 func (h *Handler) tenantCurrency(c *gin.Context) (string, error) {
-	var stored string
-	err := h.siteTx(c).DB.QueryRow(
-		h.siteQuery(c, "SELECT setting_value FROM _kora_site_setting WHERE site = ? AND setting_key = ?"),
-		c.GetString("site_name"), "currency",
-	).Scan(&stored)
-	if err == sql.ErrNoRows || err == nil && stored == "" {
-		return defaultTenantCurrency, nil
-	}
-	return stored, err
+	return tenantcurrency.Load(c.Request.Context(), h.siteTx(c).DB, h.siteDialect(c), c.GetString("site_name"))
 }
 
 // readSiteSettings returns the settings body shared by GET and PUT.
@@ -51,7 +32,7 @@ func (h *Handler) readSiteSettings(c *gin.Context) (map[string]any, error) {
 	}
 	return map[string]any{
 		"currency":            currency,
-		"currency_precision":  SupportedCurrencies[currency],
+		"currency_precision":  tenantcurrency.Supported[currency],
 		"time_zone":           clock.Location.String(),
 		"business_day_cutoff": tenanttime.FormatCutoff(clock.Cutoff),
 		"denominations":       denominations,
@@ -135,7 +116,7 @@ func (r siteSettingsRequest) updates(currency string) ([]siteSetting, error) {
 	var rows []siteSetting
 	if r.Currency != nil {
 		currency := strings.ToUpper(strings.TrimSpace(*r.Currency))
-		if _, ok := SupportedCurrencies[currency]; !ok {
+		if _, ok := tenantcurrency.Supported[currency]; !ok {
 			return nil, &settingError{"currency", "validation.invalid_currency", "Choose a supported currency"}
 		}
 		rows = append(rows, siteSetting{"currency", currency})

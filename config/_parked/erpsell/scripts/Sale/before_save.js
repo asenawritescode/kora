@@ -66,11 +66,15 @@ function salePaymentRole(method) {
   return role;
 }
 
-// saleRate turns one payment line into the base currency. A line with no currency is in the
-// sale's own currency, so it uses the sale's frozen exchange rate.
+// saleRate turns one payment line into the base currency. A line with no currency, or in the
+// sale's own currency, uses the sale's frozen exchange rate. A line in the shop currency is
+// already in the base currency (rate 1) and needs no Currency row. Any other code needs its row.
 function saleRate(sale, code) {
-  if (!code) {
+  if (!code || code === sale.currency) {
     return Number(sale.exchange_rate || 1);
+  }
+  if (code === kora.siteCurrency()) {
+    return 1;
   }
   var found = kora.getList("Currency", { filters: { code: code }, limit: 1 });
   if (found.length === 0) {

@@ -113,6 +113,11 @@ func (p *scriptProvider) GetDoc(doctypeName, name string) (map[string]any, error
 	return projectScriptReadDocument(dt, p.registry, doc.ToMap()), nil
 }
 
+// SiteCurrency returns the tenant shop currency, for kora.siteCurrency().
+func (p *scriptProvider) SiteCurrency() (string, error) {
+	return p.tx.SiteCurrency()
+}
+
 // HasDocType reports whether the record type is installed in the tenant registry.
 // It needs no permission: it reveals only that the type name exists.
 func (p *scriptProvider) HasDocType(name string) bool {

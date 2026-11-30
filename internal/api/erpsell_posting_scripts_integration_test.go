@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	kdb "github.com/asenawritescode/kora/internal/db"
+	"github.com/asenawritescode/kora/internal/tenantcurrency"
 )
 
 // Posting to the books (#815). With the accounting pack installed, the selling pack's sales,
@@ -399,6 +400,49 @@ func TestPackScriptsSellingPostingWithoutBooks(t *testing.T) {
 			if got := f.amount("Product", product, "stock_qty"); got != 7 {
 				f.t.Fatalf("stock = %v, want 7", got)
 			}
+		})
+	})
+}
+
+// TestPackScriptsSellingPostingWithoutCurrencyRows proves a single-currency shop sells from the
+// till with no Currency rows: a payment line in the shop currency uses the sale's own rate, and
+// only a line in another currency needs its Currency row.
+func TestPackScriptsSellingPostingWithoutCurrencyRows(t *testing.T) {
+	eachPackDialect(t, []string{creditPackDir, erpAccountingPack}, func(f *packFixture) {
+		f.run("a till sale with a payment line in the shop currency posts with no Currency rows", func(f *packFixture) {
+			_, product := creditSeed(f)
+			before := sellPostingSnapshot(f)
+			sale := f.create("Sale", sellPostingSaleBody("Paid", "", product, 3, 100, 0, []any{
+				map[string]any{"method": "Cash", "amount": 300, "currency": "KES"},
+			}))
+			sellPostingEntry(f, "Sale", sale, "Sale")
+			sellPostingMoved(f, before, map[string]float64{"Cash": 300, "Sales": -300, "Cost of Sales": 120, "Inventory": -120})
+		})
+
+		f.run("a payment line in another currency with no Currency row is refused and posts nothing", func(f *packFixture) {
+			_, product := creditSeed(f)
+			before := sellPostingSnapshot(f)
+			f.refused(httpMethodPost, "Sale", "", sellPostingSaleBody("Paid", "", product, 3, 100, 0, []any{
+				map[string]any{"method": "Card", "amount": 300, "currency": "USD"},
+			}), "Cannot check currency USD.")
+			sellPostingMoved(f, before, map[string]float64{})
+		})
+	})
+}
+
+// TestPackScriptsSellingPostingInShopCurrency proves a till line in the shop currency is the base
+// currency: with the shop set to UGX, a UGX payment line posts at rate 1 with no Currency row.
+func TestPackScriptsSellingPostingInShopCurrency(t *testing.T) {
+	eachPackDialect(t, []string{creditPackDir, erpAccountingPack}, func(f *packFixture) {
+		f.exec("INSERT INTO _kora_site_setting (site, setting_key, setting_value) VALUES (?, ?, ?)", f.site, tenantcurrency.Key, "UGX")
+		f.run("a till sale with a payment line in the UGX shop currency posts with no Currency rows", func(f *packFixture) {
+			_, product := creditSeed(f)
+			before := sellPostingSnapshot(f)
+			sale := f.create("Sale", sellPostingSaleBody("Paid", "", product, 3, 100, 0, []any{
+				map[string]any{"method": "Cash", "amount": 300, "currency": "UGX"},
+			}))
+			sellPostingEntry(f, "Sale", sale, "Sale")
+			sellPostingMoved(f, before, map[string]float64{"Cash": 300, "Sales": -300, "Cost of Sales": 120, "Inventory": -120})
 		})
 	})
 }
