@@ -2,6 +2,7 @@ package ai
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -363,12 +364,15 @@ func parseGatewayRefusal(status int, body []byte) *gatewayRefusal {
 	return nil
 }
 
-func callAI(client *http.Client, baseURL, apiKey string, body map[string]any, headers map[string]string) (map[string]any, error) {
-	jsonBody, _ := json.Marshal(requestBody(body, baseURL))
-	req, _ := http.NewRequest("POST", baseURL+"/chat/completions", bytes.NewReader(jsonBody))
+func callAI(ctx context.Context, client *http.Client, call providerCall) (map[string]any, error) {
+	jsonBody, _ := json.Marshal(requestBody(call.Body, call.BaseURL))
+	req, err := http.NewRequestWithContext(ctx, "POST", call.BaseURL+"/chat/completions", bytes.NewReader(jsonBody))
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	for name, value := range headers {
+	req.Header.Set("Authorization", "Bearer "+call.APIKey)
+	for name, value := range call.Headers {
 		req.Header.Set(name, value)
 	}
 
@@ -391,6 +395,18 @@ func callAI(client *http.Client, baseURL, apiKey string, body map[string]any, he
 		return nil, fmt.Errorf("parsing AI response: %w", err)
 	}
 	return result, nil
+}
+
+// sleepContext waits d, or returns the context's error when the context ends first.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func newAIHTTPClient(timeoutSec int) *http.Client {
@@ -419,21 +435,29 @@ type providerCall struct {
 	// Headers are extra request headers, the gateway attribution on a Cloud call. Nil for a direct provider.
 	Headers map[string]string
 	Record  providerAttemptRecorder
+	// Ctx cancels the request and the retry backoff, so an interrupted turn stops at once. Nil means no cancel.
+	Ctx context.Context
 }
 
 // callAIWithRetry calls the AI provider with exponential backoff on transient errors.
 func callAIWithRetry(call providerCall) (map[string]any, error) {
 	var lastErr error
+	ctx := call.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	client := newAIHTTPClient(call.Config.HTTPTimeoutSec)
 	for attempt := 0; attempt <= call.Config.MaxRetries; attempt++ {
 		if attempt > 0 {
 			backoff := time.Duration(call.Config.RetryBackoffMs) * time.Millisecond * time.Duration(math.Pow(2, float64(attempt-1)))
 			slog.Info("Retrying AI call", "attempt", attempt, "backoff_ms", backoff.Milliseconds())
-			time.Sleep(backoff)
+			if err := sleepContext(ctx, backoff); err != nil {
+				return nil, err
+			}
 		}
 
 		start := time.Now()
-		result, err := callAI(client, call.BaseURL, call.APIKey, call.Body, call.Headers)
+		result, err := callAI(ctx, client, call)
 		if err == nil {
 			if call.Record != nil {
 				call.Record(attempt+1, "completed", time.Since(start), providerReply{Usage: parseUsage(result), Model: safeGetString(result, "model")}, nil)

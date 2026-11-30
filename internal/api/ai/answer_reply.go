@@ -106,7 +106,7 @@ func completeAnswer(ctx context.Context, tx *orm.TxManager, a finalAnswer) {
 	_ = UpdateStepStatus(ctx, tx.DB, a.StepID, StepUpdate{Status: "completed", Summary: a.Content, OutputJSON: a.Content})
 	_ = MarkTaskStatus(ctx, tx.DB, a.StepID, "done", a.Content)
 	_ = QueueFollowUpTasks(ctx, tx.DB, RunScope{Site: a.Site, RunID: a.RunID, ConversationID: a.ConversationID}, deriveFollowUpTasks(a.Content, toolResultsFromMessages(a.Messages)))
-	_ = UpsertRun(ctx, tx.DB, RunRecord{
+	saveRunProgress(ctx, tx.DB, RunRecord{
 		ID:             a.RunID,
 		Site:           a.Site,
 		ConversationID: a.ConversationID,
@@ -154,7 +154,7 @@ func completeChoice(ctx context.Context, tx *orm.TxManager, a finalAnswer, choic
 	_ = AppendConversationMessage(ctx, tx.DB, MessageRecord{Site: a.Site, ConversationID: a.ConversationID, RunID: a.RunID, Role: "assistant", Content: choice.Question, Kind: "summary", StepID: a.StepID})
 	_ = UpdateStepStatus(ctx, tx.DB, a.StepID, StepUpdate{Status: "completed", Summary: choice.Question, OutputJSON: choice.Question})
 	_ = MarkTaskStatus(ctx, tx.DB, a.StepID, "done", choice.Question)
-	_ = UpsertRun(ctx, tx.DB, RunRecord{ID: a.RunID, Site: a.Site, ConversationID: a.ConversationID, Channel: a.Channel, Status: "completed", InputMessage: a.Message, OutputMessage: choice.Question, Summary: choice.Question, Model: a.Model, Provider: a.Provider})
+	saveRunProgress(ctx, tx.DB, RunRecord{ID: a.RunID, Site: a.Site, ConversationID: a.ConversationID, Channel: a.Channel, Status: "completed", InputMessage: a.Message, OutputMessage: choice.Question, Summary: choice.Question, Model: a.Model, Provider: a.Provider})
 	_ = SummarizeRun(ctx, tx.DB, a.RunID)
 }
 

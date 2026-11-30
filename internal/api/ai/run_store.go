@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -15,6 +16,28 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/oklog/ulid/v2"
 )
+
+// RunStatus is the state of an AI run. A cancelled run never leaves cancelled, and a completed or failed run is terminal.
+type RunStatus string
+
+// Run states. Terminal states are listed by RunStatus.terminal.
+const (
+	RunStatusPlanning        RunStatus = "planning"
+	RunStatusInProgress      RunStatus = "in_progress"
+	RunStatusPendingApproval RunStatus = "pending_approval"
+	RunStatusPartial         RunStatus = "partial"
+	RunStatusCompleted       RunStatus = "completed"
+	RunStatusFailed          RunStatus = "failed"
+	RunStatusCancelled       RunStatus = "cancelled"
+)
+
+// ErrRunNotCancellable is the refusal of cancelling a run that already completed or failed.
+var ErrRunNotCancellable = errors.New("ai run is not cancellable")
+
+// terminal reports whether the run has ended for good.
+func (s RunStatus) terminal() bool {
+	return s == RunStatusCompleted || s == RunStatusFailed || s == RunStatusCancelled
+}
 
 // ConversationRecord is the durable server-side chat conversation state.
 type ConversationRecord struct {
@@ -421,6 +444,56 @@ func runExists(ctx context.Context, db *sql.DB, runID string) (bool, error) {
 	return count > 0, err
 }
 
+// UpdateRunUnlessCancelled stores the mutable columns of rec on the run rec.ID, unless the run is cancelled. The
+// requested_by column is never touched. It reports whether the run is cancelled, so the turn can stop.
+func UpdateRunUnlessCancelled(ctx context.Context, db *sql.DB, rec RunRecord) (bool, error) {
+	if db == nil {
+		return false, fmt.Errorf("run store unavailable")
+	}
+	if rec.Channel == "" {
+		rec.Channel = chatChannel
+	}
+	result, err := (aiSQL{db}).ExecContext(ctx, `
+UPDATE _kora_ai_run
+SET site = ?, conversation_id = ?, channel = ?, status = ?, model = ?, provider = ?, current_step_id = ?, summary = ?,
+	input_message = ?, output_message = ?, error_message = ?, cancel_reason = ?, resume_token = ?, updated_at = ?,
+	completed_at = ?, cancelled_at = ?, retention_expires_at = ?
+WHERE id = ? AND status <> ?`,
+		rec.Site, rec.ConversationID, rec.Channel, rec.Status, rec.Model, rec.Provider, rec.CurrentStepID, rec.Summary,
+		rec.InputMessage, rec.OutputMessage, rec.ErrorMessage, rec.CancelReason, rec.ResumeToken, time.Now().UTC(),
+		nullTime(rec.CompletedAt), nullTime(rec.CancelledAt), nullTime(rec.RetentionExpiresAt),
+		rec.ID, string(RunStatusCancelled),
+	)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if changed > 0 {
+		return false, nil
+	}
+	// Nothing changed: either the run is cancelled, or the values were already stored.
+	return runIsCancelled(ctx, db, rec.ID)
+}
+
+// saveRunProgress writes the progress of a turn's run through UpdateRunUnlessCancelled. A failed write is logged and
+// not returned: the turn already has its answer, and a cancelled run is left as it is.
+func saveRunProgress(ctx context.Context, db *sql.DB, rec RunRecord) {
+	if _, err := UpdateRunUnlessCancelled(ctx, db, rec); err != nil {
+		slog.Warn("AI run progress not saved", "run", rec.ID, "error", err)
+	}
+}
+
+// runIsCancelled reads whether the run is cancelled. It reads with a context that cannot be cancelled, so an interrupted
+// turn can still learn why it stopped.
+func runIsCancelled(ctx context.Context, db *sql.DB, runID string) (bool, error) {
+	var status string
+	err := (aiSQL{db}).QueryRowContext(context.WithoutCancel(ctx), `SELECT status FROM _kora_ai_run WHERE id = ?`, runID).Scan(&status)
+	return RunStatus(status) == RunStatusCancelled, err
+}
+
 // UpsertRun stores rec, replacing the mutable columns of an existing run with the same id. The requested_by column
 // is written on insert only.
 func UpsertRun(ctx context.Context, db *sql.DB, rec RunRecord) error {
@@ -779,7 +852,8 @@ func SummarizeRun(ctx context.Context, db *sql.DB, runID string) error {
 		summary = rec.InputMessage
 	}
 	rec.Summary = summary
-	return UpsertRun(ctx, db, rec)
+	_, err = UpdateRunUnlessCancelled(ctx, db, rec)
+	return err
 }
 
 func UpsertApproval(ctx context.Context, db *sql.DB, rec ApprovalRecord) error {
@@ -984,7 +1058,7 @@ func MarkRunPendingApproval(ctx context.Context, db *sql.DB, runID, stepID, reas
 	rec.CurrentStepID = stepID
 	rec.ErrorMessage = reason
 	rec.UpdatedAt = time.Now().UTC()
-	if err := UpsertRun(ctx, db, rec); err != nil {
+	if _, err := UpdateRunUnlessCancelled(ctx, db, rec); err != nil {
 		return err
 	}
 	return UpsertStep(ctx, db, StepRecord{ID: stepID, Site: rec.Site, RunID: rec.ID, ConversationID: rec.ConversationID, StepKey: stepID, Status: "pending_approval", Summary: reason, ErrorMessage: reason})
@@ -1004,37 +1078,47 @@ func MarkRunPlanning(ctx context.Context, db *sql.DB, runID string) (RunRecord, 
 	return LoadRun(ctx, db, runID)
 }
 
-// CancelRun marks a run and its conversation as cancelled.
+// CancelRun marks a run and its conversation as cancelled. Cancelling a cancelled run is a no-op. A completed or failed
+// run is refused with ErrRunNotCancellable. The update itself refuses terminal rows, so a run that finishes at the same
+// moment keeps its result.
 func CancelRun(ctx context.Context, db *sql.DB, runID, reason string) error {
 	rec, err := LoadRun(ctx, db, runID)
 	if err != nil {
 		return err
 	}
+	if RunStatus(rec.Status) == RunStatusCancelled {
+		return nil
+	}
+	if RunStatus(rec.Status).terminal() {
+		return ErrRunNotCancellable
+	}
 	now := time.Now().UTC()
 	if reason == "" {
 		reason = "cancelled"
 	}
-	if err := UpsertRun(ctx, db, RunRecord{
-		ID:                 rec.ID,
-		Site:               rec.Site,
-		ConversationID:     rec.ConversationID,
-		Channel:            rec.Channel,
-		Status:             "cancelled",
-		Model:              rec.Model,
-		Provider:           rec.Provider,
-		CurrentStepID:      rec.CurrentStepID,
-		Summary:            rec.Summary,
-		InputMessage:       rec.InputMessage,
-		OutputMessage:      rec.OutputMessage,
-		ErrorMessage:       rec.ErrorMessage,
-		CancelReason:       reason,
-		ResumeToken:        rec.ResumeToken,
-		CreatedAt:          rec.CreatedAt,
-		CompletedAt:        rec.CompletedAt,
-		CancelledAt:        now,
-		RetentionExpiresAt: rec.RetentionExpiresAt,
-	}); err != nil {
+	result, err := (aiSQL{db}).ExecContext(ctx, `
+UPDATE _kora_ai_run
+SET status = ?, cancel_reason = ?, cancelled_at = ?, updated_at = ?
+WHERE id = ? AND status NOT IN (?, ?)`,
+		string(RunStatusCancelled), reason, now, now, runID, string(RunStatusCompleted), string(RunStatusFailed),
+	)
+	if err != nil {
 		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		// The run moved on between the read and the update: cancelled already, or finished.
+		current, loadErr := LoadRun(ctx, db, runID)
+		if loadErr != nil {
+			return loadErr
+		}
+		if RunStatus(current.Status) == RunStatusCancelled {
+			return nil
+		}
+		return ErrRunNotCancellable
 	}
 	conv, _ := LoadConversationByID(ctx, db, rec.ConversationID)
 	conv.Summary = rec.Summary
@@ -1061,7 +1145,7 @@ func ResumeRun(ctx context.Context, db *sql.DB, runID, resumeToken string) (RunR
 	rec.ResumeToken = ulid.Make().String()
 	rec.Status = "planning"
 	rec.UpdatedAt = time.Now().UTC()
-	if err := UpsertRun(ctx, db, rec); err != nil {
+	if _, err := UpdateRunUnlessCancelled(ctx, db, rec); err != nil {
 		return RunRecord{}, err
 	}
 	return LoadRun(ctx, db, runID)
