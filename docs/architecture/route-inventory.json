@@ -739,6 +739,16 @@
       "handler": "github.com/asenawritescode/kora/internal/api.(*Handler).HandleAIRetentionCleanup-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/ai/runs",
+      "handler": "github.com/asenawritescode/kora/internal/api.(*Handler).HandleAIListRuns-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/runs/:id",
+      "handler": "github.com/asenawritescode/kora/internal/api.(*Handler).HandleAIRunDetail-fm"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/ai/runs/:id/cancel",
       "handler": "github.com/asenawritescode/kora/internal/api.(*Handler).HandleAICancel-fm"

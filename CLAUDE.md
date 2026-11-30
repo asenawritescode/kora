@@ -220,6 +220,8 @@ The backend is resolved per site from the `file_storage` column in `_kora_site_r
 
 The canonical chat flow is `GET/POST /api/v1/ai/chat`. GET restores the durable transcript for the signed-in user and current page context; POST accepts only the new turn and context. The backend owns conversation history, creates a tracked run for each turn, and records messages, steps, tool execution, usage, and audit evidence. The shared UI API client must be used so path-routed `/s/:site` workspaces send chat to the active tenant.
 
+A client may choose a turn's run id with `run_id` (a ULID, 409 `ai_run.duplicate_id` when taken); the requester lists their runs at `GET /api/v1/ai/runs` and reads one at `GET /api/v1/ai/runs/:id`, and cancelling a run mid-turn ends the turn with status `cancelled`.
+
 Run cancellation, resume, and approval records live under `/api/v1/ai/runs` and `/api/v1/ai/approvals`. The old `/api/chat` and `/api/v1/chat` endpoints are retired. Site provider keys are configured in Studio (Settings → Secrets); shared provider keys can be enabled by the system administrator. `ai.chat` remains experimental while authorization and durable-effect risks are still open.
 
 #### Tool Catalog (`internal/api/ai/tools.go`)
