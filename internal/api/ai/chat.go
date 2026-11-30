@@ -438,6 +438,7 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 	if err := UpsertRun(requestCtx, tx.DB, RunRecord{
 		ID:             runID,
 		Site:           siteName,
+		RequestedBy:    currentUser,
 		ConversationID: conversationID,
 		Channel:        turn.channel(),
 		Status:         "planning",

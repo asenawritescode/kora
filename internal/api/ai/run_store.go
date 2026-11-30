@@ -34,8 +34,10 @@ type ConversationRecord struct {
 
 // RunRecord is the durable state of one AI run.
 type RunRecord struct {
-	ID                 string
-	Site               string
+	ID   string
+	Site string
+	// RequestedBy is the user who asked the run. It is written once, on insert, and never changed by an update.
+	RequestedBy        string
 	ConversationID     string
 	Channel            string
 	Status             string
@@ -158,6 +160,10 @@ func EnsureAIRunTables(ctx context.Context, db *sql.DB, dialects ...kdb.Dialect)
 		`CREATE INDEX idx_ai_run_site ON _kora_ai_run (site, updated_at)`,
 		`CREATE INDEX idx_ai_run_conversation ON _kora_ai_run (conversation_id, updated_at)`,
 		`CREATE INDEX idx_ai_run_status ON _kora_ai_run (site, status)`,
+		// The column is added here for new and existing tables alike. Re-running the bootstrap on a table that has
+		// it fails with a duplicate-column error, which is tolerated. The index follows the column.
+		`ALTER TABLE _kora_ai_run ADD COLUMN requested_by VARCHAR(255) NOT NULL DEFAULT ''`,
+		`CREATE INDEX idx_ai_run_requester ON _kora_ai_run (site, requested_by, created_at)`,
 		`CREATE TABLE IF NOT EXISTS _kora_ai_message (
 			id VARCHAR(255) PRIMARY KEY,
 			site VARCHAR(255) NOT NULL DEFAULT '',
@@ -286,23 +292,24 @@ func EnsureAIRunTables(ctx context.Context, db *sql.DB, dialects ...kdb.Dialect)
 			stmt = strings.ReplaceAll(stmt, "LONGTEXT", "TEXT")
 			stmt = strings.ReplaceAll(stmt, "DATETIME", "TEXT")
 		}
-		if _, err := (aiSQL{db}).ExecContext(ctx, stmt); err != nil && !isDuplicateIndexError(err) {
+		if _, err := (aiSQL{db}).ExecContext(ctx, stmt); err != nil && !isDuplicateSchemaError(err) {
 			return err
 		}
 	}
 	return nil
 }
 
-func isDuplicateIndexError(err error) bool {
+// isDuplicateSchemaError reports whether err says an index or column the bootstrap adds already exists.
+func isDuplicateSchemaError(err error) bool {
 	if err == nil {
 		return false
 	}
 	var mysqlErr *mysql.MySQLError
-	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1061 {
+	if errors.As(err, &mysqlErr) && (mysqlErr.Number == 1061 || mysqlErr.Number == 1060) {
 		return true
 	}
 	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "already exists") || strings.Contains(message, "duplicate key name")
+	return strings.Contains(message, "already exists") || strings.Contains(message, "duplicate key name") || strings.Contains(message, "duplicate column")
 }
 
 func UpsertConversation(ctx context.Context, db *sql.DB, rec ConversationRecord) error {
@@ -397,8 +404,8 @@ func UpsertRun(ctx context.Context, db *sql.DB, rec RunRecord) error {
 	}
 	_, err := (aiSQL{db}).ExecContext(ctx, `
 INSERT INTO _kora_ai_run (
-	id, site, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	site=excluded.site,
 	conversation_id=excluded.conversation_id,
@@ -417,7 +424,7 @@ ON CONFLICT(id) DO UPDATE SET
 	completed_at=excluded.completed_at,
 	cancelled_at=excluded.cancelled_at,
 	retention_expires_at=excluded.retention_expires_at`,
-		rec.ID, rec.Site, rec.ConversationID, rec.Channel, rec.Status, rec.Model, rec.Provider, rec.CurrentStepID, rec.Summary, rec.InputMessage, rec.OutputMessage, rec.ErrorMessage, rec.CancelReason, rec.ResumeToken, now, now, nullTime(rec.CompletedAt), nullTime(rec.CancelledAt), nullTime(rec.RetentionExpiresAt),
+		rec.ID, rec.Site, rec.RequestedBy, rec.ConversationID, rec.Channel, rec.Status, rec.Model, rec.Provider, rec.CurrentStepID, rec.Summary, rec.InputMessage, rec.OutputMessage, rec.ErrorMessage, rec.CancelReason, rec.ResumeToken, now, now, nullTime(rec.CompletedAt), nullTime(rec.CancelledAt), nullTime(rec.RetentionExpiresAt),
 	)
 	return err
 }
@@ -429,10 +436,10 @@ func LoadRun(ctx context.Context, db *sql.DB, runID string) (RunRecord, error) {
 	var rec RunRecord
 	var createdAt, updatedAt, completedAt, cancelledAt, retentionExpiresAt sqlTime
 	err := (aiSQL{db}).QueryRowContext(ctx, `
-SELECT id, site, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at
+SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at
 FROM _kora_ai_run
 WHERE id = ?`, runID).Scan(
-		&rec.ID, &rec.Site, &rec.ConversationID, &rec.Channel, &rec.Status, &rec.Model, &rec.Provider, &rec.CurrentStepID, &rec.Summary, &rec.InputMessage, &rec.OutputMessage, &rec.ErrorMessage, &rec.CancelReason, &rec.ResumeToken, &createdAt, &updatedAt, &completedAt, &cancelledAt, &retentionExpiresAt,
+		&rec.ID, &rec.Site, &rec.RequestedBy, &rec.ConversationID, &rec.Channel, &rec.Status, &rec.Model, &rec.Provider, &rec.CurrentStepID, &rec.Summary, &rec.InputMessage, &rec.OutputMessage, &rec.ErrorMessage, &rec.CancelReason, &rec.ResumeToken, &createdAt, &updatedAt, &completedAt, &cancelledAt, &retentionExpiresAt,
 	)
 	if err != nil {
 		return RunRecord{}, err
