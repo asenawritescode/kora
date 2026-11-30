@@ -77,7 +77,7 @@ func (h *Handler) HandleAIListRuns(c *gin.Context) {
 	}
 	ctx := ai.WithDialect(c.Request.Context(), tx.Dialect)
 	site := c.GetString("site_name")
-	runs, total, err := ai.ListOwnedRuns(ctx, tx.DB, site, owner, limit, offset)
+	runs, total, err := ai.ListOwnedRuns(ctx, tx.DB, ai.RunPage{Site: site, Owner: owner, Limit: limit, Offset: offset})
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, "ai_run.failed", err.Error(), nil)
 		return

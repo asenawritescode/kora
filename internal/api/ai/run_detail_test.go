@@ -51,7 +51,7 @@ func TestRunSources(t *testing.T) {
 	}
 }
 
-func TestIsReadTool(t *testing.T) {
+func TestRunToolReadOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		want bool
@@ -67,8 +67,8 @@ func TestIsReadTool(t *testing.T) {
 		{"", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isReadTool(tc.name); got != tc.want {
-				t.Fatalf("isReadTool(%q) = %v, want %v", tc.name, got, tc.want)
+			if got := runTool(tc.name).readOnly(); got != tc.want {
+				t.Fatalf("runTool(%q).readOnly() = %v, want %v", tc.name, got, tc.want)
 			}
 		})
 	}

@@ -147,13 +147,7 @@ func EnsureAIRunTables(ctx context.Context, db *sql.DB, dialects ...kdb.Dialect)
 	if db == nil {
 		return nil
 	}
-	var dialect kdb.Dialect
-	if len(dialects) > 0 {
-		dialect = dialects[0]
-	}
-	if dialect == nil {
-		dialect = dialectFromContext(ctx)
-	}
+	dialect := bootstrapDialect(ctx, dialects)
 	ctx = WithDialect(ctx, dialect)
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS _kora_ai_conversation (
@@ -333,6 +327,14 @@ func EnsureAIRunTables(ctx context.Context, db *sql.DB, dialects ...kdb.Dialect)
 		}
 	}
 	return nil
+}
+
+// bootstrapDialect is the first dialect given, else the one bound to ctx.
+func bootstrapDialect(ctx context.Context, dialects []kdb.Dialect) kdb.Dialect {
+	if len(dialects) > 0 && dialects[0] != nil {
+		return dialects[0]
+	}
+	return dialectFromContext(ctx)
 }
 
 // isDuplicateSchemaError reports whether err says an index or column the bootstrap adds already exists.
@@ -568,6 +570,7 @@ func scanRunRecord(row rowScanner) (RunRecord, error) {
 // runColumns are the run columns every run read selects, in scanRunRecord's order.
 const runColumns = "id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at"
 
+// LoadRun returns the stored run runID. A run that does not exist answers sql.ErrNoRows.
 func LoadRun(ctx context.Context, db *sql.DB, runID string) (RunRecord, error) {
 	if db == nil {
 		return RunRecord{}, fmt.Errorf("run store unavailable")

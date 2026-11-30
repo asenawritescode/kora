@@ -397,6 +397,14 @@ func callAI(ctx context.Context, client *http.Client, call providerCall) (map[st
 	return result, nil
 }
 
+// callContext is the context of a provider call: call.Ctx, or Background when none is set.
+func callContext(call providerCall) context.Context {
+	if call.Ctx == nil {
+		return context.Background()
+	}
+	return call.Ctx
+}
+
 // sleepContext waits d, or returns the context's error when the context ends first.
 func sleepContext(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
@@ -442,18 +450,14 @@ type providerCall struct {
 // callAIWithRetry calls the AI provider with exponential backoff on transient errors.
 func callAIWithRetry(call providerCall) (map[string]any, error) {
 	var lastErr error
-	ctx := call.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := callContext(call)
 	client := newAIHTTPClient(call.Config.HTTPTimeoutSec)
 	for attempt := 0; attempt <= call.Config.MaxRetries; attempt++ {
 		if attempt > 0 {
 			backoff := time.Duration(call.Config.RetryBackoffMs) * time.Millisecond * time.Duration(math.Pow(2, float64(attempt-1)))
 			slog.Info("Retrying AI call", "attempt", attempt, "backoff_ms", backoff.Milliseconds())
-			if err := sleepContext(ctx, backoff); err != nil {
-				return nil, err
-			}
+			// A cancelled turn skips the rest of the wait; its next call fails with the cancel, which is not retried.
+			_ = sleepContext(ctx, backoff)
 		}
 
 		start := time.Now()

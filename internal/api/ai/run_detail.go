@@ -169,7 +169,7 @@ func runSources(steps []RunStep) []RunSource {
 	seen := make(map[RunSource]bool)
 	sources := make([]RunSource, 0)
 	for _, step := range steps {
-		if !isReadTool(step.ToolName) {
+		if !runTool(step.ToolName).readOnly() {
 			continue
 		}
 		var input map[string]any
@@ -183,8 +183,12 @@ func runSources(steps []RunStep) []RunSource {
 	return sources
 }
 
-// isReadTool reports whether a tool only reads: the catalog's safe tools, and the _find, _list and _get tools.
-func isReadTool(name string) bool {
+// runTool is the name of a tool a run step called.
+type runTool string
+
+// readOnly reports whether the tool only reads: the catalog's safe tools, and the _find, _list and _get tools.
+func (t runTool) readOnly() bool {
+	name := string(t)
 	return strings.HasSuffix(name, "_find") || strings.HasSuffix(name, "_list") || strings.HasSuffix(name, "_get") || classifyToolSafety(name) == "safe"
 }
 

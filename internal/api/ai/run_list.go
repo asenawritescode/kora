@@ -10,21 +10,27 @@ import (
 // listSummaryLimit is the longest summary the run list shows, in characters.
 const listSummaryLimit = 160
 
-// ListOwnedRuns returns one page of the runs owner asked in site, newest first, and how many runs match in all.
-func ListOwnedRuns(ctx context.Context, db *sql.DB, site, owner string, limit, offset int) ([]RunRecord, int, error) {
+// RunPage selects one page of the runs a user asked in a site.
+type RunPage struct {
+	Site, Owner   string
+	Limit, Offset int
+}
+
+// ListOwnedRuns returns one page of the runs page.Owner asked in page.Site, newest first, and how many runs match in all.
+func ListOwnedRuns(ctx context.Context, db *sql.DB, page RunPage) ([]RunRecord, int, error) {
 	var total int
-	if err := (aiSQL{db}).QueryRowContext(ctx, `SELECT COUNT(1) FROM _kora_ai_run WHERE site = ? AND requested_by = ?`, site, owner).Scan(&total); err != nil {
+	if err := (aiSQL{db}).QueryRowContext(ctx, `SELECT COUNT(1) FROM _kora_ai_run WHERE site = ? AND requested_by = ?`, page.Site, page.Owner).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := (aiSQL{db}).QueryContext(ctx, "SELECT "+runColumns+` FROM _kora_ai_run
 WHERE site = ? AND requested_by = ?
 ORDER BY created_at DESC, id DESC
-LIMIT ? OFFSET ?`, site, owner, limit, offset)
+LIMIT ? OFFSET ?`, page.Site, page.Owner, page.Limit, page.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	runs := make([]RunRecord, 0, limit)
+	runs := make([]RunRecord, 0, page.Limit)
 	for rows.Next() {
 		rec, err := scanRunRecord(rows)
 		if err != nil {

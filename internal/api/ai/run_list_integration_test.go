@@ -81,14 +81,14 @@ func TestRunListAcrossDialects(t *testing.T) {
 				}
 			}
 
-			page, total, err := ListOwnedRuns(ctx, database, site, "alice", 2, 0)
+			page, total, err := ListOwnedRuns(ctx, database, RunPage{Site: site, Owner: "alice", Limit: 2})
 			if err != nil {
 				t.Fatalf("list first page: %v", err)
 			}
 			if total != 3 || !sameRunIDs(page, ids[2], ids[1]) {
 				t.Fatalf("first page = %v total %d, want newest two of three", runIDsOf(page), total)
 			}
-			rest, total, err := ListOwnedRuns(ctx, database, site, "alice", 2, 2)
+			rest, total, err := ListOwnedRuns(ctx, database, RunPage{Site: site, Owner: "alice", Limit: 2, Offset: 2})
 			if err != nil {
 				t.Fatalf("list second page: %v", err)
 			}
@@ -113,7 +113,7 @@ func TestRunListAcrossDialects(t *testing.T) {
 				t.Fatalf("pending approval counted as approved: %v", approved[ids[0]])
 			}
 
-			bob, _, err := ListOwnedRuns(ctx, database, site, "bob", 20, 0)
+			bob, _, err := ListOwnedRuns(ctx, database, RunPage{Site: site, Owner: "bob", Limit: 20})
 			if err != nil || len(bob) != 1 {
 				t.Fatalf("bob's runs = %v, %v; want only his one run", runIDsOf(bob), err)
 			}

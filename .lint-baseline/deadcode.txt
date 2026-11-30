@@ -65,7 +65,6 @@ contract/version.go::VersionMismatchError.Error
 contract/version.go::itoa64
 internal/api/ai/legacy_inventory.go::InspectRunStatusInventory
 internal/api/ai/legacy_inventory.go::aiRunColumns
-internal/api/ai/run_store.go::ListRunTasks
 internal/api/ai/run_store.go::RefreshRunSummary
 internal/api/ai/tool_contract.go::ToContractCatalog
 internal/api/ai/tool_contract.go::ToContractDescriptor

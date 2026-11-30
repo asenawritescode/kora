@@ -464,7 +464,7 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 	}
 	providerKey, apiKey, baseURL, model, cfg := opened.providerKey, opened.apiKey, opened.baseURL, opened.model, opened.cfg
 	conversationID, transcript, turnContext := opened.conversationID, opened.transcript, opened.turnContext
-	if err := InsertRun(requestCtx, tx.DB, RunRecord{
+	if err = InsertRun(requestCtx, tx.DB, RunRecord{
 		ID:             runID,
 		Site:           siteName,
 		RequestedBy:    currentUser,
@@ -548,7 +548,7 @@ loop:
 				return
 			}
 			slog.Error("AI provider call failed", "error", err, "round", round)
-			finishStep(requestCtx, tx.DB, stepID, StepUpdate{Status: "failed", Summary: err.Error(), ErrorMessage: err.Error()}, "failed", err.Error())
+			finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "failed", Summary: err.Error(), ErrorMessage: err.Error()}, TaskStatus: "failed", TaskNotes: err.Error()})
 			saveRunProgress(requestCtx, tx.DB, RunRecord{
 				ID:             runID,
 				Site:           siteName,
@@ -593,7 +593,7 @@ loop:
 				fallbackReply = answers.finalReply(lastContent, req.Message)
 			}
 			_ = AppendConversationMessage(requestCtx, tx.DB, MessageRecord{Site: siteName, ConversationID: conversationID, RunID: runID, Role: "assistant", Content: fallbackReply, Kind: "summary", StepID: stepID})
-			finishStep(requestCtx, tx.DB, stepID, StepUpdate{Status: "partial", Summary: fallbackReply, ErrorMessage: err.Error()}, "partial", err.Error())
+			finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "partial", Summary: fallbackReply, ErrorMessage: err.Error()}, TaskStatus: "partial", TaskNotes: err.Error()})
 			saveRunProgress(requestCtx, tx.DB, RunRecord{
 				ID:             runID,
 				Site:           siteName,
@@ -765,7 +765,7 @@ loop:
 			}
 			content = answers.finalReply(content, req.Message)
 			_ = AppendConversationMessage(requestCtx, tx.DB, MessageRecord{Site: siteName, ConversationID: conversationID, RunID: runID, Role: "assistant", Content: content, Kind: "summary", StepID: stepID})
-			finishStep(requestCtx, tx.DB, stepID, StepUpdate{Status: "failed", Summary: content, OutputJSON: content, ErrorMessage: "length"}, "failed", "length")
+			finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "failed", Summary: content, OutputJSON: content, ErrorMessage: "length"}, TaskStatus: "failed", TaskNotes: "length"})
 			saveRunProgress(requestCtx, tx.DB, RunRecord{
 				ID:             runID,
 				Site:           siteName,
@@ -786,7 +786,7 @@ loop:
 				Reply: "I can't respond to that request due to content policies.",
 				RunID: runID,
 			})
-			finishStep(requestCtx, tx.DB, stepID, StepUpdate{Status: "failed", Summary: "content_filter", ErrorMessage: "content_filter"}, "failed", "content_filter")
+			finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "failed", Summary: "content_filter", ErrorMessage: "content_filter"}, TaskStatus: "failed", TaskNotes: "content_filter"})
 			saveRunProgress(requestCtx, tx.DB, RunRecord{
 				ID:             runID,
 				Site:           siteName,
@@ -805,7 +805,7 @@ loop:
 			if content != "" {
 				content = answers.finalReply(content, req.Message)
 				_ = AppendConversationMessage(requestCtx, tx.DB, MessageRecord{Site: siteName, ConversationID: conversationID, RunID: runID, Role: "assistant", Content: content, Kind: "summary", StepID: stepID})
-				finishStep(requestCtx, tx.DB, stepID, StepUpdate{Status: "completed", Summary: content, OutputJSON: content}, "done", content)
+				finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "completed", Summary: content, OutputJSON: content}, TaskStatus: "done", TaskNotes: content})
 				_ = QueueFollowUpTasks(requestCtx, tx.DB, RunScope{Site: siteName, RunID: runID, ConversationID: conversationID}, deriveFollowUpTasks(content, toolResultsFromMessages(messages)))
 				saveRunProgress(requestCtx, tx.DB, RunRecord{
 					ID:             runID,
@@ -876,10 +876,17 @@ func falseStopNudge(content string) (nudge string, ok bool) {
 	return "", false
 }
 
-// finishStep stores how a round's step ended and closes its task with the same status.
-func finishStep(ctx context.Context, db *sql.DB, stepID string, upd StepUpdate, taskStatus, taskNotes string) {
-	_ = UpdateStepStatus(ctx, db, stepID, upd)
-	_ = MarkTaskStatus(ctx, db, stepID, taskStatus, taskNotes)
+// stepEnd is how a round's step ended: the step's update and the status and notes of its task.
+type stepEnd struct {
+	Update     StepUpdate
+	TaskStatus string
+	TaskNotes  string
+}
+
+// finishStep stores how a round's step ended and closes its task.
+func finishStep(ctx context.Context, db *sql.DB, stepID string, end stepEnd) {
+	_ = UpdateStepStatus(ctx, db, stepID, end.Update)
+	_ = MarkTaskStatus(ctx, db, stepID, end.TaskStatus, end.TaskNotes)
 }
 
 // raiseMaxTokens doubles the completion budget for a retry after a truncated tool call, up to the 16384 hard cap.
