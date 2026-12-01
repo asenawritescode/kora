@@ -54,11 +54,11 @@ func Observe(ctx context.Context, database *sql.DB, dialect db.Dialect, dt *doct
 	}
 	result := Observed{Records: counts[0], Fields: make(map[string]ObservedField, len(choices)+len(numbers))}
 	for _, field := range choices {
-		options, err := o.optionCounts(field)
-		if err != nil {
+		var observed ObservedField
+		if observed.OptionCounts, err = o.optionCounts(field); err != nil {
 			return Observed{}, err
 		}
-		result.Fields[field] = ObservedField{OptionCounts: options}
+		result.Fields[field] = observed
 	}
 	for i, field := range numbers {
 		var observed ObservedField

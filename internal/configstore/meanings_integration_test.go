@@ -39,11 +39,11 @@ func TestDeclaredMeaningsRoundTripAcrossDialects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SaveDocTypeTx(tx, dt, "desk.test"); err != nil {
+			if err = store.SaveDocTypeTx(tx, dt, "desk.test"); err != nil {
 				_ = tx.Rollback()
 				t.Fatal(err)
 			}
-			if err := tx.Commit(); err != nil {
+			if err = tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
 			loaded, err := store.LoadAll("desk.test")
