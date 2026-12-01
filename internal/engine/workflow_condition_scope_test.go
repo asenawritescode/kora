@@ -45,7 +45,7 @@ func TestTenantWorkflowConditionScopeReadsOnlyItsSubjectAndProjectsVisibleFields
 		return exec
 	}
 	// Any other record of the table is denied before a query runs.
-	if _, err := provider.readSubject(context.Background(), workflow.NewSubjectRead(instance.Subject), dt, "INV-2", contract.BusinessScope{}); err == nil {
+	if _, readErr := provider.readSubject(context.Background(), workflow.NewSubjectRead(instance.Subject), dt, "INV-2", contract.BusinessScope{}); readErr == nil {
 		t.Fatal("workflow read a record other than its subject")
 	}
 	query := "SELECT title, secret, amount, password, name, owner, creation, modified, modified_by, doc_status, revision FROM `tabInvoice` WHERE name = ?"

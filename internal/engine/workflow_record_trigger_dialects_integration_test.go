@@ -125,7 +125,7 @@ func newRecordTriggerRun(ctx context.Context, t *testing.T, dialectName, dsn str
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := definitions.Ensure(ctx); err != nil {
+	if err = definitions.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	definition := contract.WorkflowDefinition{
@@ -137,7 +137,7 @@ func newRecordTriggerRun(ctx context.Context, t *testing.T, dialectName, dsn str
 			{ID: "finish", Kind: contract.StepEnd, End: &contract.EndSpec{Outcome: "complete"}},
 		},
 	}
-	if _, err := definitions.PublishDefinition(ctx, run.tenant, definition, "workflow-admin", "publish-task-cancelled", time.Now().UTC()); err != nil {
+	if _, err = definitions.PublishDefinition(ctx, run.tenant, definition, "workflow-admin", "publish-task-cancelled", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	run.store, err = workflowsql.NewInstanceStore(database, d)
@@ -147,10 +147,10 @@ func newRecordTriggerRun(ctx context.Context, t *testing.T, dialectName, dsn str
 	registration := notificationWorkflowRegistration(nil, database, registry, d, run.bus)
 	run.action = registration.External.(recordNotificationWorkflowAction)
 	catalog := workflow.NewCatalog()
-	if err := catalog.Register(registration); err != nil {
+	if err = catalog.Register(registration); err != nil {
 		t.Fatal(err)
 	}
-	if err := catalog.Freeze(); err != nil {
+	if err = catalog.Freeze(); err != nil {
 		t.Fatal(err)
 	}
 	schemas := tenantWorkflowSchemas{base: selfHostedWorkflowSchemas{}, registry: registry, bus: true}

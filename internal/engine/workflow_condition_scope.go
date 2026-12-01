@@ -81,7 +81,7 @@ func (p *tenantWorkflowConditionScope) readSubject(ctx context.Context, read wor
 		return nil, err
 	}
 	tx := &orm.TxManager{DB: p.runtime.DB, Registry: p.runtime.Registry, Dialect: p.dialect, Context: ctx, BusinessScope: business}
-	doc, err := tx.GetDocWithScope(dt, id, policy.RowScope{Business: business})
+	doc, err := tx.GetDocWithScope(dt, id, policy.RowScope{Business: business}) //nolint:contextcheck // the context travels in tx.Context
 	if err != nil {
 		if errors.Is(err, orm.ErrNotFound) {
 			return nil, contract.NewError(contract.CodeNotFound, "workflow condition subject is unavailable")

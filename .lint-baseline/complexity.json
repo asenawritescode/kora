@@ -1289,8 +1289,8 @@
    "cyclomatic": 19
   },
   "internal/engine::(*tenantWorkflowConditionScope).Scope": {
-   "cognitive": 22,
-   "cyclomatic": 22
+   "cognitive": 16,
+   "cyclomatic": 18
   },
   "internal/engine::(recordEmailWorkflowAction).Execute": {
    "cyclomatic": 18
@@ -1787,8 +1787,8 @@
    "cognitive": 16
   },
   "internal/outbox::(*Dispatcher).Run": {
-   "cognitive": 78,
-   "cyclomatic": 39
+   "cognitive": 67,
+   "cyclomatic": 35
   },
   "internal/outbox::(*Dispatcher).consumerQuery": {
    "cognitive": 33,
@@ -1814,7 +1814,7 @@
    "statements": 72
   },
   "internal/outbox::Run": {
-   "statements": 103
+   "statements": 84
   },
   "internal/outbox::nextSourceSequence": {
    "cyclomatic": 16
@@ -2517,8 +2517,8 @@
    "cyclomatic": 73
   },
   "internal/workflow/sqlstore::(*InstanceStore).startInstanceOnce": {
-   "cognitive": 34,
-   "cyclomatic": 29
+   "cognitive": 32,
+   "cyclomatic": 28
   },
   "internal/workflow/sqlstore::(*InstanceStore).validateStart": {
    "cognitive": 23,
@@ -2564,7 +2564,7 @@
    "cognitive": 18
   },
   "internal/workflow/sqlstore::startInstanceOnce": {
-   "statements": 71
+   "statements": 69
   },
   "internal/workflow::(*Catalog).Register": {
    "cognitive": 22,
@@ -2578,8 +2578,8 @@
    "cyclomatic": 28
   },
   "internal/workflow::(*DefinitionClaimHandler).handleCondition": {
-   "cognitive": 22,
-   "cyclomatic": 20
+   "cognitive": 21,
+   "cyclomatic": 19
   },
   "internal/workflow::(*ExternalActionExecutor).Execute": {
    "cognitive": 64,
@@ -2663,9 +2663,6 @@
   },
   "internal/workflow::handleAction": {
    "statements": 54
-  },
-  "internal/workflow::handleCondition": {
-   "statements": 41
   }
  }
 }

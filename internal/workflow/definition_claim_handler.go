@@ -342,7 +342,7 @@ func (h *DefinitionClaimHandler) handleCondition(ctx context.Context, claim Clai
 	}
 	// A workflow reads its own subject record and nothing else: no table grant,
 	// and not the permissions of whoever started it.
-	if err := NewSubjectRead(instance.Subject).Authorize(instance.Subject.Kind, instance.Subject.ID); err != nil {
+	if readErr := NewSubjectRead(instance.Subject).Authorize(instance.Subject.Kind, instance.Subject.ID); readErr != nil {
 		return h.failCondition(ctx, claim, "workflow condition is not authorized to read its subject")
 	}
 	expressionText, err := ConditionExpression(step.Condition)
