@@ -37,8 +37,9 @@ type WorkflowTenantConfig struct {
 	CapabilityLeases workflow.CapabilityLeaseManager
 	Waits            workflow.WaitFieldRegistry
 	// ServiceGrants are exact trusted policy grants for non-action workflow
-	// operations, such as one registered human-request policy or a condition
-	// subject read. Action grants are derived from ActionRegistration instead.
+	// operations, such as one registered human-request policy. Conditions need
+	// none: a workflow may read its own subject record (workflow.SubjectRead).
+	// Action grants are derived from ActionRegistration instead.
 	ServiceGrants []policy.Grant
 	// Identity is retained for source compatibility with early injected
 	// workflow assemblies. Engine wraps it, checks its service/tenant/site
@@ -111,6 +112,10 @@ func (s tenantWorkflowSchemas) Validate(ref contract.SchemaRef, data json.RawMes
 		return fmt.Errorf("workflow schema registry is unavailable")
 	}
 	return s.base.Validate(ref, data)
+}
+
+func (s tenantWorkflowSchemas) RoleExists(role string) bool {
+	return s.registry != nil && s.registry.Permissions.GetRole(role) != nil
 }
 
 func (s tenantWorkflowSchemas) RecordTableExists(table string) bool {

@@ -48,6 +48,7 @@ type WorkflowTableCapability struct {
 	Actions          []WorkflowActionCapability     `json:"actions"`
 	ApprovalPolicies []string                       `json:"approval_policies"`
 	Transitions      []WorkflowTransitionCapability `json:"transitions"`
+	RecipientKinds   []string                       `json:"recipient_kinds"`
 	Blockers         []string                       `json:"blockers,omitempty"`
 }
 
@@ -99,7 +100,7 @@ func (h *workflowHandler) capabilities(c *gin.Context) {
 		return
 	}
 	services := RuntimeServiceForContext(c, h.services, c.GetString("site_name"))
-	response := WorkflowTableCapability{Table: table, AdminRole: doctype.AdminRole, Triggers: []string{"record.created", "record.updated"}, Fields: make([]WorkflowFieldCapability, 0), Actions: make([]WorkflowActionCapability, 0), ApprovalPolicies: append([]string(nil), services.WorkflowApprovalPoliciesByTable[table]...), Transitions: make([]WorkflowTransitionCapability, 0)}
+	response := WorkflowTableCapability{Table: table, AdminRole: doctype.AdminRole, Triggers: []string{"record.created", "record.updated"}, Fields: make([]WorkflowFieldCapability, 0), Actions: make([]WorkflowActionCapability, 0), ApprovalPolicies: nonNilCapabilityList(services.WorkflowApprovalPoliciesByTable[table]), Transitions: make([]WorkflowTransitionCapability, 0), RecipientKinds: nonNilCapabilityList(workflow.NotificationRecipientKinds)}
 	for _, field := range dt.Fields {
 		if field.Hidden || field.Fieldname == "" || field.Fieldtype == "Section Break" || field.Fieldtype == "Column Break" {
 			continue
@@ -130,6 +131,11 @@ func (h *workflowHandler) capabilities(c *gin.Context) {
 		response.Blockers = append(response.Blockers, "This table has no published status transitions yet.")
 	}
 	c.JSON(http.StatusOK, Response{Data: response})
+}
+
+// nonNilCapabilityList copies values so an empty list serializes as [] rather than null.
+func nonNilCapabilityList(values []string) []string {
+	return append(make([]string, 0, len(values)), values...)
 }
 
 func (h *workflowHandler) listDefinitions(c *gin.Context) {

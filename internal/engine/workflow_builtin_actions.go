@@ -77,27 +77,7 @@ func validateBuiltinWorkflowSchema(ref contract.SchemaRef, raw json.RawMessage) 
 		return nil
 	}
 	if ref == notificationWorkflowInputSchema {
-		var config struct {
-			Channel         string   `json:"channel"`
-			RecipientFields []string `json:"recipient_fields"`
-			StateField      string   `json:"state_field"`
-			Subject         string   `json:"subject"`
-			Message         string   `json:"message"`
-		}
-		if json.Unmarshal(raw, &config) != nil || (config.Channel != "in_app" && config.Channel != "email" && config.Channel != "both") || len(config.RecipientFields) == 0 || len(config.RecipientFields) > 50 || len(config.Subject) > 200 || len(config.Message) > 8192 || strings.TrimSpace(config.StateField) == "" {
-			return fmt.Errorf("notification channel, recipients, subject, or message is invalid")
-		}
-		for _, recipient := range config.RecipientFields {
-			if strings.TrimSpace(recipient) == "" || strings.TrimSpace(recipient) != recipient {
-				return fmt.Errorf("notification recipient field is invalid")
-			}
-		}
-		for key := range value {
-			if key != "channel" && key != "recipient_fields" && key != "subject" && key != "message" && key != "state_field" {
-				return fmt.Errorf("unsupported notification input field %q", key)
-			}
-		}
-		return nil
+		return workflow.ValidateNotificationInput(raw)
 	}
 	if ref == statusWorkflowInputSchema {
 		var config workflow.StatusActionConfig
@@ -141,16 +121,17 @@ func notificationWorkflowRegistration(sender *email.Sender, database *sql.DB, re
 		Key: workflow.ActionKey{Name: "notification.send", Version: 1}, Class: workflow.ActionExternal,
 		InputSchema: notificationWorkflowInputSchema, OutputSchema: notificationWorkflowOutputSchema,
 		RequiredGrant: policy.Grant{Resource: "workflow.notification", Operation: "submit"},
-		External:      recordNotificationWorkflowAction{sender: sender, database: database, registry: registry, dialect: dialect, bus: bus},
+		External:      recordNotificationWorkflowAction{sender: sender, database: database, registry: registry, dialect: dialect, bus: bus, directory: siteUserDirectory{database: database, dialect: dialect}},
 	}
 }
 
 type recordNotificationWorkflowAction struct {
-	sender   *email.Sender
-	database *sql.DB
-	registry *doctype.Registry
-	dialect  db.Dialect
-	bus      eventstream.Bus
+	sender    *email.Sender
+	database  *sql.DB
+	registry  *doctype.Registry
+	dialect   db.Dialect
+	bus       eventstream.Bus
+	directory notificationDirectory
 }
 
 func (a recordNotificationWorkflowAction) Execute(ctx context.Context, action workflow.ActionContext, input workflow.ActionInput) (workflow.ActionResult, error) {
@@ -160,13 +141,7 @@ func (a recordNotificationWorkflowAction) Execute(ctx context.Context, action wo
 	if err := validateBuiltinWorkflowSchema(notificationWorkflowInputSchema, input.Data); err != nil {
 		return workflow.ActionResult{}, err
 	}
-	var config struct {
-		Channel         string   `json:"channel"`
-		RecipientFields []string `json:"recipient_fields"`
-		StateField      string   `json:"state_field"`
-		Subject         string   `json:"subject"`
-		Message         string   `json:"message"`
-	}
+	var config workflow.NotificationInput
 	if err := json.Unmarshal(input.Data, &config); err != nil {
 		return workflow.ActionResult{}, err
 	}
@@ -174,26 +149,91 @@ func (a recordNotificationWorkflowAction) Execute(ctx context.Context, action wo
 	if dt == nil || dt.Name != action.Subject.Kind || dt.IsChildTable {
 		return workflow.ActionResult{}, contract.NewError(contract.CodeValidationFailed, "notification subject is not a supported table record")
 	}
-	for _, name := range config.RecipientFields {
-		field := dt.GetField(name)
-		if field == nil || ((config.Channel == "email" || config.Channel == "both") && !isWorkflowEmailField(field)) {
-			return workflow.ActionResult{}, contract.NewError(contract.CodeValidationFailed, "notification recipient must be an available Email field for email delivery")
+	email := config.Channel == "email" || config.Channel == "both"
+	if err := checkNotificationFields(dt, config.Entries(), email); err != nil {
+		return workflow.ActionResult{}, err
+	}
+	data, err := a.loadNotificationRecord(ctx, workflow.NewSubjectRead(action.Subject), dt, action.Subject.ID)
+	if err != nil {
+		return workflow.ActionResult{}, err
+	}
+	actor := action.Execution.Actor()
+	targets, empty, err := resolveNotificationTargets(ctx, a.directory, notificationAudience{site: actor.Site, entries: config.Entries(), data: data, email: email})
+	if err != nil {
+		return workflow.ActionResult{}, err
+	}
+	if len(targets) == 0 {
+		return workflow.ActionResult{}, contract.NewError(contract.CodeRecipientEmpty, "No one to notify: "+strings.Join(empty, ", "))
+	}
+	content := notificationContent{channel: config.Channel, doctype: dt.Name, name: action.Subject.ID, data: data}
+	content.state = data[config.StateField]
+	data["state"] = content.state
+	content.subject = strings.TrimSpace(config.Subject)
+	if content.subject == "" {
+		content.subject = fmt.Sprintf("%s %s updated", dt.Name, action.Subject.ID)
+	}
+	content.message = strings.TrimSpace(config.Message)
+	if content.message == "" {
+		content.message = fmt.Sprintf("%s %s moved to %s", dt.Name, action.Subject.ID, content.state)
+	}
+	delivered := 0
+	for _, target := range targets {
+		count, err := a.deliverNotification(ctx, actor, target, content)
+		if err != nil {
+			return workflow.ActionResult{}, err
+		}
+		delivered += count
+	}
+	result, _ := json.Marshal(map[string]int{"delivered": delivered})
+	return workflow.ActionResult{Schema: notificationWorkflowOutputSchema, Data: result}, nil
+}
+
+// notificationContent is what one notification says, shared by every target.
+type notificationContent struct {
+	channel string
+	doctype string
+	name    string
+	state   string
+	subject string
+	message string
+	data    map[string]string
+}
+
+// checkNotificationFields verifies that every field recipient exists and, for
+// email delivery, is an Email field.
+func checkNotificationFields(dt *doctype.DocType, entries []workflow.NotificationRecipient, email bool) error {
+	for _, entry := range entries {
+		if entry.Kind != workflow.RecipientKindField {
+			continue
+		}
+		field := dt.GetField(entry.Name)
+		if field == nil || (email && !isWorkflowEmailField(field)) {
+			return contract.NewError(contract.CodeValidationFailed, "notification recipient must be an available Email field for email delivery")
 		}
 	}
-	rows, err := a.database.QueryContext(ctx, db.Rebind(a.dialect, "SELECT * FROM "+a.dialect.QuoteIdent(dt.RawTableName())+" WHERE "+a.dialect.QuoteIdent("name")+" = ?"), action.Subject.ID)
+	return nil
+}
+
+// loadNotificationRecord reads the subject row as string values keyed by
+// column. read must allow the record: a workflow reads its own subject only.
+func (a recordNotificationWorkflowAction) loadNotificationRecord(ctx context.Context, read workflow.SubjectRead, dt *doctype.DocType, id string) (map[string]string, error) {
+	if err := read.Authorize(dt.Name, id); err != nil {
+		return nil, err
+	}
+	rows, err := a.database.QueryContext(ctx, db.Rebind(a.dialect, "SELECT * FROM "+a.dialect.QuoteIdent(dt.RawTableName())+" WHERE "+a.dialect.QuoteIdent("name")+" = ?"), id)
 	if err != nil {
-		return workflow.ActionResult{}, fmt.Errorf("load notification record: %w", err)
+		return nil, fmt.Errorf("load notification record: %w", err)
 	}
 	defer rows.Close()
 	columns, err := rows.Columns()
 	if err != nil {
-		return workflow.ActionResult{}, fmt.Errorf("read notification record columns: %w", err)
+		return nil, fmt.Errorf("read notification record columns: %w", err)
 	}
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			return workflow.ActionResult{}, err
+			return nil, err
 		}
-		return workflow.ActionResult{}, contract.NewError(contract.CodeNotFound, "notification record was not found")
+		return nil, contract.NewError(contract.CodeNotFound, "notification record was not found")
 	}
 	values := make([]any, len(columns))
 	destinations := make([]any, len(columns))
@@ -201,9 +241,9 @@ func (a recordNotificationWorkflowAction) Execute(ctx context.Context, action wo
 		destinations[i] = &values[i]
 	}
 	if err := rows.Scan(destinations...); err != nil {
-		return workflow.ActionResult{}, fmt.Errorf("scan notification record: %w", err)
+		return nil, fmt.Errorf("scan notification record: %w", err)
 	}
-	data := map[string]string{"name": action.Subject.ID, "doctype": dt.Name}
+	data := map[string]string{"name": id, "doctype": dt.Name}
 	for index, column := range columns {
 		value := values[index]
 		if raw, ok := value.([]byte); ok {
@@ -213,50 +253,37 @@ func (a recordNotificationWorkflowAction) Execute(ctx context.Context, action wo
 			data[column] = fmt.Sprint(value)
 		}
 	}
-	state := data[config.StateField]
-	data["state"] = state
-	subject := strings.TrimSpace(config.Subject)
-	if subject == "" {
-		subject = fmt.Sprintf("%s %s updated", dt.Name, action.Subject.ID)
-	}
-	message := strings.TrimSpace(config.Message)
-	if message == "" {
-		message = fmt.Sprintf("%s %s moved to %s", dt.Name, action.Subject.ID, state)
-	}
+	return data, nil
+}
+
+// deliverNotification sends one target its in-app and/or email notification
+// and returns how many channel deliveries it made.
+func (a recordNotificationWorkflowAction) deliverNotification(ctx context.Context, actor contract.ActorContext, target notificationTarget, content notificationContent) (int, error) {
 	delivered := 0
-	for _, field := range config.RecipientFields {
-		recipient := strings.TrimSpace(data[field])
-		if recipient == "" {
-			continue
+	if content.channel == "in_app" || content.channel == "both" {
+		if a.bus == nil {
+			return 0, contract.NewError(contract.CodeDependencyUnavailable, "in-app notification service is unavailable")
 		}
-		if config.Channel == "in_app" || config.Channel == "both" {
-			if a.bus == nil {
-				return workflow.ActionResult{}, contract.NewError(contract.CodeDependencyUnavailable, "in-app notification service is unavailable")
-			}
-			if err := a.bus.Publish(eventstream.ChangeEvent{Site: action.Execution.Actor().Site, Doctype: dt.Name, DocName: action.Subject.ID, Operation: eventstream.EventNotification, Timestamp: time.Now().UTC(), ModifiedBy: action.Execution.Actor().PrincipalID, Data: map[string]any{"recipient": recipient, "title": subject, "message": message, "state": state, "source": "workflow"}}); err != nil {
-				return workflow.ActionResult{}, fmt.Errorf("publish in-app workflow notification: %w", err)
-			}
-			delivered++
+		event := eventstream.ChangeEvent{Site: actor.Site, Doctype: content.doctype, DocName: content.name, Operation: eventstream.EventNotification, Timestamp: time.Now().UTC(), ModifiedBy: actor.PrincipalID, Data: map[string]any{"recipient": target.inApp, "title": content.subject, "message": content.message, "state": content.state, "source": "workflow"}}
+		if err := a.bus.Publish(event); err != nil {
+			return 0, fmt.Errorf("publish in-app workflow notification: %w", err)
 		}
-		if config.Channel == "email" || config.Channel == "both" {
-			address, err := mail.ParseAddress(recipient)
-			if err != nil || address.Address != recipient {
-				return workflow.ActionResult{}, contract.NewError(contract.CodeValidationFailed, "workflow notification Email field is not a valid address")
-			}
-			if a.sender == nil {
-				return workflow.ActionResult{}, contract.NewError(contract.CodeDependencyUnavailable, "email delivery service is unavailable")
-			}
-			if err := a.sender.SendTemplateContext(ctx, []string{recipient}, subject, message, data); err != nil {
-				return workflow.ActionResult{}, err
-			}
-			delivered++
-		}
+		delivered++
 	}
-	if delivered == 0 {
-		return workflow.ActionResult{}, contract.NewError(contract.CodeValidationFailed, "notification record has no recipient values")
+	if content.channel == "email" || content.channel == "both" {
+		address, err := mail.ParseAddress(target.address)
+		if err != nil || address.Address != target.address {
+			return 0, contract.NewError(contract.CodeValidationFailed, "workflow notification Email field is not a valid address")
+		}
+		if a.sender == nil {
+			return 0, contract.NewError(contract.CodeDependencyUnavailable, "email delivery service is unavailable")
+		}
+		if err := a.sender.SendTemplateContext(ctx, []string{target.address}, content.subject, content.message, content.data); err != nil {
+			return 0, err
+		}
+		delivered++
 	}
-	result, _ := json.Marshal(map[string]int{"delivered": delivered})
-	return workflow.ActionResult{Schema: notificationWorkflowOutputSchema, Data: result}, nil
+	return delivered, nil
 }
 
 func statusWorkflowRegistration() workflow.ActionRegistration {
@@ -325,10 +352,9 @@ func (a recordEmailWorkflowAction) Execute(ctx context.Context, actionContext wo
 	if !isWorkflowEmailField(field) {
 		return workflow.ActionResult{}, contract.NewError(contract.CodeValidationFailed, "recipient must be an Email field on the workflow table")
 	}
-	query := "SELECT " + a.dialect.QuoteIdent(field.Fieldname) + " FROM " + a.dialect.QuoteIdent(dt.RawTableName()) + " WHERE " + a.dialect.QuoteIdent("name") + " = ?"
-	var recipient string
-	if err := a.database.QueryRowContext(ctx, db.Rebind(a.dialect, query), actionContext.Subject.ID).Scan(&recipient); err != nil {
-		return workflow.ActionResult{}, fmt.Errorf("load email recipient from workflow record: %w", err)
+	recipient, err := a.loadRecipient(ctx, workflow.NewSubjectRead(actionContext.Subject), dt, field, actionContext.Subject.ID)
+	if err != nil {
+		return workflow.ActionResult{}, err
 	}
 	address, err := mail.ParseAddress(strings.TrimSpace(recipient))
 	if err != nil || address.Address != strings.TrimSpace(recipient) {
@@ -342,4 +368,18 @@ func (a recordEmailWorkflowAction) Execute(ctx context.Context, actionContext wo
 	}
 	result, _ := json.Marshal(map[string]bool{"sent": true})
 	return workflow.ActionResult{Schema: emailWorkflowOutputSchema, Data: result}, nil
+}
+
+// loadRecipient reads the email field of record id. read must allow the
+// record: a workflow reads its own subject only.
+func (a recordEmailWorkflowAction) loadRecipient(ctx context.Context, read workflow.SubjectRead, dt *doctype.DocType, field *doctype.Field, id string) (string, error) {
+	if err := read.Authorize(dt.Name, id); err != nil {
+		return "", err
+	}
+	query := "SELECT " + a.dialect.QuoteIdent(field.Fieldname) + " FROM " + a.dialect.QuoteIdent(dt.RawTableName()) + " WHERE " + a.dialect.QuoteIdent("name") + " = ?"
+	var recipient string
+	if err := a.database.QueryRowContext(ctx, db.Rebind(a.dialect, query), id).Scan(&recipient); err != nil {
+		return "", fmt.Errorf("load email recipient from workflow record: %w", err)
+	}
+	return recipient, nil
 }

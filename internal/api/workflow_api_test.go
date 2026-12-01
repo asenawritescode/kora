@@ -206,3 +206,29 @@ func TestWorkflowDefinitionPublishUsesHeaderAndVerifiedTenantActor(t *testing.T)
 		t.Fatalf("publish without idempotency header status=%d persisted=%d body=%s; want 400 and no second publish", response.Code, repository.published, response.Body.String())
 	}
 }
+
+func TestWorkflowCapabilityListsSerializeEmptyAsArray(t *testing.T) {
+	tests := []struct {
+		name   string
+		values []string
+		want   string
+	}{
+		{"nil list", nil, `[]`},
+		{"empty list", []string{}, `[]`},
+		{"values kept in order", []string{"field", "role"}, `["field","role"]`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(nonNilCapabilityList(tc.values))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != tc.want {
+				t.Fatalf("serialized = %s, want %s", raw, tc.want)
+			}
+		})
+	}
+	if !strings.Contains(strings.Join(workflow.NotificationRecipientKinds, ","), "record_creator") {
+		t.Fatal("recipient kinds omit record_creator")
+	}
+}

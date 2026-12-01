@@ -251,12 +251,9 @@ func (s *InstanceStore) startInstanceOnce(ctx context.Context, input workflow.St
 	if s.dialect.DriverName() == "mysql" {
 		stamp = "CURRENT_TIMESTAMP(6)"
 	}
-	var businessScopeJSON any
-	if input.BusinessScope.TenantID != "" {
-		businessScopeJSON, err = json.Marshal(persistedWorkflowBusinessContext{BusinessScope: input.BusinessScope, CausationDepth: input.CausationDepth})
-		if err != nil {
-			return contract.WorkflowInstance{}, fmt.Errorf("encode workflow business scope: %w", err)
-		}
+	businessScopeJSON, err := businessContextColumn(input)
+	if err != nil {
+		return contract.WorkflowInstance{}, err
 	}
 	insert := `INSERT INTO _kora_workflow_instance (id,tenant_id,definition_id,definition_version,subject_kind,subject_id,subject_revision,business_scope_json,status,current_step,revision,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,` + stamp + `,` + stamp + `)`
 	if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, insert), string(input.ID), string(input.Tenant), string(input.Definition.ID), input.Definition.Version, input.Subject.Kind, input.Subject.ID, input.Subject.Revision, businessScopeJSON, string(contract.InstanceReady), string(input.Definition.Entry)); err != nil {
@@ -522,3 +519,17 @@ func decodePersistedWorkflowBusinessContext(raw string, tenant contract.TenantID
 }
 
 var _ = errors.Is
+
+// businessContextColumn is the business_scope_json value of a new instance:
+// NULL without a business scope, otherwise JSON text. A JSON column takes
+// text; MySQL rejects []byte as binary (Error 3144).
+func businessContextColumn(input workflow.StartInstanceInput) (any, error) {
+	if input.BusinessScope.TenantID == "" {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(persistedWorkflowBusinessContext{BusinessScope: input.BusinessScope, CausationDepth: input.CausationDepth})
+	if err != nil {
+		return nil, fmt.Errorf("encode workflow business scope: %w", err)
+	}
+	return string(encoded), nil
+}

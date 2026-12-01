@@ -28,6 +28,7 @@ func TestErrorCodesAreStable(t *testing.T) {
 		{CodeOutcomeUnknown, "OUTCOME_UNKNOWN"},
 		{CodeUnsupportedVersion, "UNSUPPORTED_VERSION"},
 		{CodeInternal, "INTERNAL_ERROR"},
+		{CodeRecipientEmpty, "recipient.empty"},
 	}
 	for _, tt := range tests {
 		if string(tt.code) != tt.want {
@@ -227,6 +228,7 @@ func TestNormalizeCode(t *testing.T) {
 		want Code
 	}{
 		{"PERMISSION_DENIED", CodePermissionDenied},
+		{"recipient.empty", CodeRecipientEmpty},
 		{"VALIDATION_FAILED", CodeValidationFailed},
 		{"NOT_FOUND", CodeNotFound},
 		{"CONFLICT", CodeConflict},

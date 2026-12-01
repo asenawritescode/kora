@@ -14,11 +14,13 @@ import (
 	knet "github.com/asenawritescode/kora/internal/net"
 	"github.com/asenawritescode/kora/internal/orm"
 	"github.com/asenawritescode/kora/internal/policy"
+	"github.com/asenawritescode/kora/internal/workflow"
 )
 
 // tenantWorkflowConditionScope reads one pinned subject through the normal
 // tenant ORM and exposes only non-hidden scalar fields. It deliberately has
-// no aggregate or arbitrary lookup path.
+// no aggregate or arbitrary lookup path, and needs no table read grant: the
+// workflow may read its own subject record only (workflow.SubjectRead).
 type tenantWorkflowConditionScope struct {
 	runtime *knet.LoadedSite
 	dialect db.Dialect
@@ -39,16 +41,6 @@ func (p *tenantWorkflowConditionScope) Scope(ctx context.Context, execution poli
 	if err != nil || execution.Tenant() != tenant || execution.Actor().Site != p.runtime.Name {
 		return nil, contract.NewError(contract.CodePermissionDenied, "workflow condition scope tenant binding is invalid")
 	}
-	var grant policy.Grant
-	var ok bool
-	if instance.BusinessScope.Kind == contract.ScopeKindLegalEntity {
-		grant, ok = execution.GrantForScope(instance.Subject.Kind, "read", instance.BusinessScope)
-	} else {
-		grant, ok = execution.GrantFor(instance.Subject.Kind, "read")
-	}
-	if !ok || grant.OwnerOnly {
-		return nil, contract.NewError(contract.CodePermissionDenied, "workflow condition requires an unscoped subject read grant")
-	}
 	if _, err := contract.ParseRevision(string(instance.Subject.Revision)); err != nil {
 		return nil, contract.NewError(contract.CodeValidationFailed, "workflow condition subject revision is invalid")
 	}
@@ -59,13 +51,9 @@ func (p *tenantWorkflowConditionScope) Scope(ctx context.Context, execution poli
 	if dt == nil || dt.Name != instance.Subject.Kind {
 		return nil, contract.NewError(contract.CodeNotFound, "workflow condition subject type is unavailable")
 	}
-	tx := &orm.TxManager{DB: p.runtime.DB, Registry: p.runtime.Registry, Dialect: p.dialect, Context: ctx, BusinessScope: instance.BusinessScope}
-	doc, err := tx.GetDoc(dt, instance.Subject.ID, "")
+	doc, err := p.readSubject(ctx, workflow.NewSubjectRead(instance.Subject), dt, instance.Subject.ID, instance.BusinessScope)
 	if err != nil {
-		if errors.Is(err, orm.ErrNotFound) {
-			return nil, contract.NewError(contract.CodeNotFound, "workflow condition subject is unavailable")
-		}
-		return nil, fmt.Errorf("load workflow condition subject: %w", err)
+		return nil, err
 	}
 	if strconv.FormatUint(doc.Revision, 10) != string(instance.Subject.Revision) {
 		return nil, contract.NewError(contract.CodeStaleSubject, "workflow condition subject changed after workflow start")
@@ -83,6 +71,24 @@ func (p *tenantWorkflowConditionScope) Scope(ctx context.Context, execution poli
 		}
 	}
 	return workflowConditionValues(values), nil
+}
+
+// readSubject loads record id of dt, which read must allow: a workflow reads
+// its own subject and nothing else, with no table grant. An entity-owned
+// record must also belong to the instance's legal entity.
+func (p *tenantWorkflowConditionScope) readSubject(ctx context.Context, read workflow.SubjectRead, dt *doctype.DocType, id string, business contract.BusinessScope) (*doctype.Document, error) {
+	if err := read.Authorize(dt.Name, id); err != nil {
+		return nil, err
+	}
+	tx := &orm.TxManager{DB: p.runtime.DB, Registry: p.runtime.Registry, Dialect: p.dialect, Context: ctx, BusinessScope: business}
+	doc, err := tx.GetDocWithScope(dt, id, policy.RowScope{Business: business}) //nolint:contextcheck // the context travels in tx.Context
+	if err != nil {
+		if errors.Is(err, orm.ErrNotFound) {
+			return nil, contract.NewError(contract.CodeNotFound, "workflow condition subject is unavailable")
+		}
+		return nil, fmt.Errorf("load workflow condition subject: %w", err)
+	}
+	return doc, nil
 }
 
 func workflowExpressionValue(field doctype.Field, raw any) (expression.Value, bool) {
