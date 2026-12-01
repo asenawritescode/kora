@@ -1,16 +1,19 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/asenawritescode/kora/contract"
 	"github.com/asenawritescode/kora/internal/doctype"
+	"github.com/asenawritescode/kora/internal/orm"
 	"github.com/asenawritescode/kora/internal/policy"
 	"github.com/asenawritescode/kora/internal/workflow"
 	"github.com/gin-gonic/gin"
@@ -26,6 +29,7 @@ func RegisterWorkflowRoutes(group *gin.RouterGroup, services *SiteRuntimeService
 	group.POST("/workflow-definitions/validate", h.validateDefinition)
 	group.POST("/workflow-definitions/preview", h.previewDefinition)
 	group.GET("/workflow-previews", h.listPreviews)
+	group.GET("/workflow-capabilities", h.capabilityBatch)
 	group.GET("/workflow-capabilities/:table", h.capabilities)
 	group.POST("/workflow-definitions", h.publishDefinition)
 	group.GET("/workflow-definitions", h.listDefinitions)
@@ -50,6 +54,17 @@ type WorkflowTableCapability struct {
 	Transitions      []WorkflowTransitionCapability `json:"transitions"`
 	RecipientKinds   []string                       `json:"recipient_kinds"`
 	Blockers         []string                       `json:"blockers,omitempty"`
+	// Status and TotalField are what the table's setup declares, null when it declares nothing;
+	// Observed is what the table's recent records show.
+	Status     *WorkflowStatusMeanings `json:"status"`
+	TotalField *string                 `json:"total_field"`
+	Observed   orm.Observed            `json:"observed"`
+}
+
+// WorkflowStatusMeanings is a table's declared status field and what each of its options means.
+type WorkflowStatusMeanings struct {
+	Field    string                           `json:"field"`
+	Meanings map[string]doctype.StatusMeaning `json:"meanings"`
 }
 
 type WorkflowTransitionCapability struct {
@@ -74,63 +89,159 @@ type WorkflowActionCapability struct {
 	InputSchema string `json:"input_schema"`
 }
 
+// maxCapabilityTables caps one batch capability request; a page of tables fits well inside it.
+const maxCapabilityTables = 50
+
 func (h *workflowHandler) capabilities(c *gin.Context) {
-	execution, definitions, _, ok := h.identity(c)
+	reader, ok := h.capabilityReader(c)
 	if !ok {
 		return
 	}
-	if _, err := definitions.ListLatest(c.Request.Context(), execution); err != nil {
+	response, err := reader.table(c.Request.Context(), c.Param("table"))
+	if err != nil {
 		writeRequestError(c, err)
 		return
 	}
+	c.JSON(http.StatusOK, Response{Data: response})
+}
+
+// capabilityBatch answers GET /workflow-capabilities?tables=a,b with the capability of each named
+// table the caller may read; tables that do not exist or are not readable are left out.
+func (h *workflowHandler) capabilityBatch(c *gin.Context) {
+	var tables []string
+	seen := map[string]bool{}
+	for _, table := range strings.Split(c.Query("tables"), ",") {
+		if table = strings.TrimSpace(table); table != "" && !seen[table] {
+			seen[table] = true
+			tables = append(tables, table)
+		}
+	}
+	if len(tables) == 0 || len(tables) > maxCapabilityTables {
+		badRequestError(c, string(contract.CodeValidationFailed), fmt.Sprintf("tables must name 1 to %d tables", maxCapabilityTables), nil)
+		return
+	}
+	reader, ok := h.capabilityReader(c)
+	if !ok {
+		return
+	}
+	response, err := reader.tables(c.Request.Context(), tables)
+	if err != nil {
+		writeRequestError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, Response{Data: response})
+}
+
+// capabilityReader holds what building a table's capability needs for one request.
+type capabilityReader struct {
+	execution   policy.Execution
+	definitions *workflow.Service
+	registry    *doctype.Registry
+	services    SiteRuntimeService
+	observe     func(context.Context, *doctype.DocType) (orm.Observed, error)
+}
+
+func (h *workflowHandler) capabilityReader(c *gin.Context) (capabilityReader, bool) {
+	execution, definitions, _, ok := h.identity(c)
+	if !ok {
+		return capabilityReader{}, false
+	}
+	if _, err := definitions.ListLatest(c.Request.Context(), execution); err != nil {
+		writeRequestError(c, err)
+		return capabilityReader{}, false
+	}
 	value, found := c.Get("site_registry")
 	registry, valid := value.(*doctype.Registry)
-	if !found || !valid || registry == nil {
+	database := getSiteDB(c, nil)
+	if !found || !valid || registry == nil || database == nil {
 		writeError(c, http.StatusServiceUnavailable, string(contract.CodeDependencyUnavailable), "Table schema is unavailable.", nil)
-		return
+		return capabilityReader{}, false
 	}
-	table := c.Param("table")
-	dt := registry.Get(table)
-	if dt == nil || dt.Name != table || dt.IsChildTable {
-		writeError(c, http.StatusNotFound, string(contract.CodeNotFound), "Table was not found.", nil)
-		return
-	}
-	if _, err := policy.Decide(execution, registry, table, "read"); err != nil {
-		writeError(c, http.StatusForbidden, string(contract.CodePermissionDenied), "You do not have access to this table.", nil)
-		return
+	dialect := siteDialectFromContext(c, nil)
+	observe := func(ctx context.Context, dt *doctype.DocType) (orm.Observed, error) {
+		return orm.Observe(ctx, database, dialect, dt)
 	}
 	services := RuntimeServiceForContext(c, h.services, c.GetString("site_name"))
-	response := WorkflowTableCapability{Table: table, AdminRole: doctype.AdminRole, Triggers: []string{"record.created", "record.updated"}, Fields: make([]WorkflowFieldCapability, 0), Actions: make([]WorkflowActionCapability, 0), ApprovalPolicies: nonNilCapabilityList(services.WorkflowApprovalPoliciesByTable[table]), Transitions: make([]WorkflowTransitionCapability, 0), RecipientKinds: nonNilCapabilityList(workflow.NotificationRecipientKinds)}
+	return capabilityReader{execution: execution, definitions: definitions, registry: registry, services: services, observe: observe}, true
+}
+
+// tables builds the capability of each readable table in names, skipping the rest.
+func (r capabilityReader) tables(ctx context.Context, names []string) ([]WorkflowTableCapability, error) {
+	capabilities := make([]WorkflowTableCapability, 0, len(names))
+	for _, name := range names {
+		capability, err := r.table(ctx, name)
+		var apiError *contract.Error
+		if errors.As(err, &apiError) && (apiError.Type == contract.CodeNotFound || apiError.Type == contract.CodePermissionDenied) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		capabilities = append(capabilities, capability)
+	}
+	return capabilities, nil
+}
+
+func (r capabilityReader) table(ctx context.Context, table string) (WorkflowTableCapability, error) {
+	dt := r.registry.Get(table)
+	if dt == nil || dt.Name != table || dt.IsChildTable {
+		return WorkflowTableCapability{}, contract.NewError(contract.CodeNotFound, "Table was not found.")
+	}
+	if _, err := policy.Decide(r.execution, r.registry, table, "read"); err != nil {
+		return WorkflowTableCapability{}, contract.NewError(contract.CodePermissionDenied, "You do not have access to this table.")
+	}
+	response := WorkflowTableCapability{Table: table, AdminRole: doctype.AdminRole, Triggers: []string{"record.created", "record.updated"}, Fields: make([]WorkflowFieldCapability, 0), Actions: make([]WorkflowActionCapability, 0), ApprovalPolicies: nonNilCapabilityList(r.services.WorkflowApprovalPoliciesByTable[table]), Transitions: make([]WorkflowTransitionCapability, 0), RecipientKinds: nonNilCapabilityList(workflow.NotificationRecipientKinds)}
 	for _, field := range dt.Fields {
 		if field.Hidden || field.Fieldname == "" || field.Fieldtype == "Section Break" || field.Fieldtype == "Column Break" {
 			continue
 		}
 		response.Fields = append(response.Fields, WorkflowFieldCapability{Name: field.Fieldname, Label: field.Label, Type: field.Fieldtype, Options: field.Options})
 	}
-	for _, action := range definitions.AvailableActions() {
+	for _, action := range r.definitions.AvailableActions() {
 		response.Actions = append(response.Actions, WorkflowActionCapability{Name: action.Key.Name, Version: action.Key.Version, Class: string(action.Class), InputSchema: action.InputSchema.ID})
 	}
-	var statusPolicy *workflow.StatusPolicy
-	found = false
-	if reader, ok := services.WorkflowStatusPolicies.(workflow.StatusPolicyReader); ok {
-		var policyErr error
-		statusPolicy, found, policyErr = reader.GetStatusPolicy(c.Request.Context(), execution.Tenant(), table)
-		if policyErr != nil {
-			writeRequestError(c, policyErr)
-			return
-		}
+	if err := r.addTransitions(ctx, &response); err != nil {
+		return WorkflowTableCapability{}, err
 	}
-	if found && statusPolicy != nil {
-		response.StateField = statusPolicy.StateField
-		response.InitialState = statusPolicy.InitialState
-		for _, transition := range statusPolicy.Transitions {
-			response.Transitions = append(response.Transitions, WorkflowTransitionCapability{Action: transition.Action, From: transition.From, To: transition.To, Allowed: strings.Join(transition.AllowedRoles, ", "), RequiredFields: append([]string(nil), transition.RequireFields...)})
+	response.Status, response.TotalField = declaredMeanings(dt)
+	observed, err := r.observe(ctx, dt)
+	response.Observed = observed
+	return response, err
+}
+
+func (r capabilityReader) addTransitions(ctx context.Context, response *WorkflowTableCapability) error {
+	if reader, ok := r.services.WorkflowStatusPolicies.(workflow.StatusPolicyReader); ok {
+		statusPolicy, found, err := reader.GetStatusPolicy(ctx, r.execution.Tenant(), response.Table)
+		if err != nil {
+			return err
+		}
+		if found && statusPolicy != nil {
+			response.StateField = statusPolicy.StateField
+			response.InitialState = statusPolicy.InitialState
+			for _, transition := range statusPolicy.Transitions {
+				response.Transitions = append(response.Transitions, WorkflowTransitionCapability{Action: transition.Action, From: transition.From, To: transition.To, Allowed: strings.Join(transition.AllowedRoles, ", "), RequiredFields: append([]string(nil), transition.RequireFields...)})
+			}
 		}
 	}
 	if len(response.Transitions) == 0 {
 		response.Blockers = append(response.Blockers, "This table has no published status transitions yet.")
 	}
-	c.JSON(http.StatusOK, Response{Data: response})
+	return nil
+}
+
+// declaredMeanings is the status field with its option meanings and the total field the table's
+// setup declares; each is nil when the setup does not declare it.
+func declaredMeanings(dt *doctype.DocType) (*WorkflowStatusMeanings, *string) {
+	var status *WorkflowStatusMeanings
+	if field := dt.GetField(dt.StatusField); dt.StatusField != "" && field != nil {
+		status = &WorkflowStatusMeanings{Field: field.Fieldname, Meanings: map[string]doctype.StatusMeaning{}}
+		maps.Copy(status.Meanings, field.OptionMeanings)
+	}
+	var total *string
+	if dt.TotalField != "" {
+		total = &dt.TotalField
+	}
+	return status, total
 }
 
 // nonNilCapabilityList copies values so an empty list serializes as [] rather than null.
