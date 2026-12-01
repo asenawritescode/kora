@@ -113,6 +113,10 @@ func (s tenantWorkflowSchemas) Validate(ref contract.SchemaRef, data json.RawMes
 	return s.base.Validate(ref, data)
 }
 
+func (s tenantWorkflowSchemas) RoleExists(role string) bool {
+	return s.registry != nil && s.registry.Permissions.GetRole(role) != nil
+}
+
 func (s tenantWorkflowSchemas) RecordTableExists(table string) bool {
 	dt := s.registry.Get(table)
 	return dt != nil && dt.Name == table && !dt.IsChildTable

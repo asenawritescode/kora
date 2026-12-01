@@ -317,26 +317,7 @@ func (s importedWorkflowSchemas) Validate(ref contract.SchemaRef, raw json.RawMe
 		return nil
 	}
 	if ref == (contract.SchemaRef{ID: "kora.notification.send", Version: 1}) {
-		var channel, stateField, subject, message string
-		var recipients []string
-		if json.Unmarshal(value["channel"], &channel) != nil || (channel != "in_app" && channel != "email" && channel != "both") ||
-			json.Unmarshal(value["recipient_fields"], &recipients) != nil || len(recipients) == 0 || len(recipients) > 50 ||
-			json.Unmarshal(value["state_field"], &stateField) != nil || strings.TrimSpace(stateField) == "" ||
-			json.Unmarshal(value["subject"], &subject) != nil || len(subject) > 200 ||
-			json.Unmarshal(value["message"], &message) != nil || len(message) > 8192 {
-			return fmt.Errorf("notification action input is invalid")
-		}
-		for key := range value {
-			if key != "channel" && key != "recipient_fields" && key != "state_field" && key != "subject" && key != "message" {
-				return fmt.Errorf("notification action input contains unsupported field %q", key)
-			}
-		}
-		for _, field := range recipients {
-			if strings.TrimSpace(field) == "" || strings.TrimSpace(field) != field {
-				return fmt.Errorf("notification action recipient field is invalid")
-			}
-		}
-		return nil
+		return flow.ValidateNotificationInput(raw)
 	}
 	if ref == (contract.SchemaRef{ID: "kora.notification.send.result", Version: 1}) {
 		var delivered int
@@ -346,6 +327,9 @@ func (s importedWorkflowSchemas) Validate(ref contract.SchemaRef, raw json.RawMe
 		return nil
 	}
 	return fmt.Errorf("notification action schema is not registered")
+}
+func (s importedWorkflowSchemas) RoleExists(role string) bool {
+	return s.registry != nil && s.registry.Permissions.GetRole(role) != nil
 }
 func (s importedWorkflowSchemas) RecordTableExists(table string) bool {
 	return s.registry != nil && s.registry.Get(table) != nil

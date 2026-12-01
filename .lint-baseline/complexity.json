@@ -151,9 +151,9 @@
    "lines": 181
   },
   "internal/api/ai::HandleChat": {
-   "cognitive": 78,
-   "cyclomatic": 37,
-   "statements": 58
+   "cognitive": 77,
+   "cyclomatic": 36,
+   "statements": 55
   },
   "internal/api/ai::ValidateProviderProfile": {
    "cyclomatic": 16
@@ -1296,8 +1296,8 @@
    "cyclomatic": 18
   },
   "internal/engine::(recordNotificationWorkflowAction).Execute": {
-   "cognitive": 52,
-   "cyclomatic": 40
+   "cognitive": 16,
+   "cyclomatic": 20
   },
   "internal/engine::AssembleHTTPProcess": {
    "cognitive": 50,
@@ -1310,7 +1310,7 @@
    "statements": 43
   },
   "internal/engine::Execute": {
-   "statements": 70
+   "statements": 55
   },
   "internal/engine::InspectModules": {
    "statements": 95
@@ -1471,9 +1471,9 @@
    "statements": 55
   },
   "internal/engine::validateBuiltinWorkflowSchema": {
-   "cognitive": 56,
-   "cyclomatic": 68,
-   "statements": 55
+   "cognitive": 40,
+   "cyclomatic": 50,
+   "statements": 46
   },
   "internal/engine::validateModuleProviderCutovers": {
    "cognitive": 29,
@@ -2237,8 +2237,7 @@
    "cyclomatic": 16
   },
   "internal/site::(importedWorkflowSchemas).Validate": {
-   "cognitive": 32,
-   "cyclomatic": 36
+   "cognitive": 16
   },
   "internal/site::(packResourceNames).add": {
    "cognitive": 35,
@@ -2659,8 +2658,8 @@
    "statements": 185
   },
   "internal/workflow::ValidateRecordActionFields": {
-   "cognitive": 67,
-   "cyclomatic": 27
+   "cognitive": 61,
+   "cyclomatic": 25
   },
   "internal/workflow::handleAction": {
    "statements": 54

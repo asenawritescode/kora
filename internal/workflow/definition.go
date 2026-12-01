@@ -135,37 +135,17 @@ func ValidateRecordActionFields(definition contract.WorkflowDefinition, schemas 
 		if step.Action.Name != "email.send" && step.Action.Name != "notification.send" {
 			continue
 		}
-		var input map[string]json.RawMessage
-		if json.Unmarshal(step.Action.Input, &input) != nil {
-			continue // the action schema validator reports malformed input.
-		}
-		fields := make([]string, 0)
-		needsEmail := false
-		if step.Action.Name == "email.send" {
-			var field string
-			_ = json.Unmarshal(input["recipient_field"], &field)
-			fields = append(fields, field)
-			needsEmail = true
-		} else {
-			var config struct {
-				Channel         string   `json:"channel"`
-				RecipientFields []string `json:"recipient_fields"`
-			}
-			_ = json.Unmarshal(step.Action.Input, &config)
-			fields = append(fields, config.RecipientFields...)
-			needsEmail = config.Channel == "email" || config.Channel == "both"
-		}
-		for j, field := range fields {
-			fieldType, found := schemas.RecordFieldType(definition.Trigger.Table, field)
-			path := fmt.Sprintf("steps[%d].action.input.recipient_fields[%d]", i, j)
-			if step.Action.Name == "email.send" {
-				path = fmt.Sprintf("steps[%d].action.input.recipient_field", i)
-			}
+		refs, needsEmail := recordActionFieldRefs(i, step.Action.Name, step.Action.Input)
+		for _, ref := range refs {
+			fieldType, found := schemas.RecordFieldType(definition.Trigger.Table, ref.name)
 			if !found {
-				issues = append(issues, contract.ValidationIssue{Path: path, Code: "unknown_field", Detail: "recipient field does not exist on the selected table"})
+				issues = append(issues, contract.ValidationIssue{Path: ref.path, Code: "unknown_field", Detail: "recipient field does not exist on the selected table"})
 			} else if needsEmail && fieldType != "Email" {
-				issues = append(issues, contract.ValidationIssue{Path: path, Code: "not_email", Detail: "email delivery requires an Email field"})
+				issues = append(issues, contract.ValidationIssue{Path: ref.path, Code: "not_email", Detail: "email delivery requires an Email field"})
 			}
+		}
+		if roles, ok := schemas.(RecordRoleRegistry); ok && step.Action.Name == "notification.send" {
+			issues = append(issues, recipientRoleIssues(i, step.Action.Input, roles)...)
 		}
 	}
 	return issues
@@ -530,4 +510,54 @@ func validateTemplateAssignment(assignment *contract.AssignmentSpec, path string
 		}
 		seen[assignee] = true
 	}
+}
+
+// recordFieldRef is a field named by a record action input, with the JSON path
+// that Studio uses to point at it.
+type recordFieldRef struct {
+	path string
+	name string
+}
+
+// recordActionFieldRefs lists the field references of an email.send or
+// notification.send input, and whether its channel needs Email fields.
+func recordActionFieldRefs(index int, action string, raw json.RawMessage) ([]recordFieldRef, bool) {
+	if action == "email.send" {
+		var input struct {
+			RecipientField string `json:"recipient_field"`
+		}
+		_ = json.Unmarshal(raw, &input)
+		return []recordFieldRef{{path: fmt.Sprintf("steps[%d].action.input.recipient_field", index), name: input.RecipientField}}, true
+	}
+	var config struct {
+		Channel         string                  `json:"channel"`
+		RecipientFields []string                `json:"recipient_fields"`
+		Recipients      []NotificationRecipient `json:"recipients"`
+	}
+	_ = json.Unmarshal(raw, &config)
+	refs := make([]recordFieldRef, 0, len(config.RecipientFields)+len(config.Recipients))
+	for j, name := range config.RecipientFields {
+		refs = append(refs, recordFieldRef{path: fmt.Sprintf("steps[%d].action.input.recipient_fields[%d]", index, j), name: name})
+	}
+	for j, recipient := range config.Recipients {
+		if recipient.Kind == RecipientKindField {
+			refs = append(refs, recordFieldRef{path: fmt.Sprintf("steps[%d].action.input.recipients[%d].name", index, j), name: recipient.Name})
+		}
+	}
+	return refs, config.Channel == "email" || config.Channel == "both"
+}
+
+// recipientRoleIssues reports role recipients whose role is not defined on the site.
+func recipientRoleIssues(index int, raw json.RawMessage, roles RecordRoleRegistry) []contract.ValidationIssue {
+	var config struct {
+		Recipients []NotificationRecipient `json:"recipients"`
+	}
+	_ = json.Unmarshal(raw, &config)
+	var issues []contract.ValidationIssue
+	for j, recipient := range config.Recipients {
+		if recipient.Kind == RecipientKindRole && !roles.RoleExists(recipient.Name) {
+			issues = append(issues, contract.ValidationIssue{Path: fmt.Sprintf("steps[%d].action.input.recipients[%d].name", index, j), Code: "unknown_role", Detail: "role does not exist on this site"})
+		}
+	}
+	return issues
 }
