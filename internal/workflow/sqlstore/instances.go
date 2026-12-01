@@ -253,10 +253,12 @@ func (s *InstanceStore) startInstanceOnce(ctx context.Context, input workflow.St
 	}
 	var businessScopeJSON any
 	if input.BusinessScope.TenantID != "" {
-		businessScopeJSON, err = json.Marshal(persistedWorkflowBusinessContext{BusinessScope: input.BusinessScope, CausationDepth: input.CausationDepth})
-		if err != nil {
-			return contract.WorkflowInstance{}, fmt.Errorf("encode workflow business scope: %w", err)
+		encoded, encodeErr := json.Marshal(persistedWorkflowBusinessContext{BusinessScope: input.BusinessScope, CausationDepth: input.CausationDepth})
+		if encodeErr != nil {
+			return contract.WorkflowInstance{}, fmt.Errorf("encode workflow business scope: %w", encodeErr)
 		}
+		// A JSON column takes text: MySQL rejects []byte as binary (Error 3144).
+		businessScopeJSON = string(encoded)
 	}
 	insert := `INSERT INTO _kora_workflow_instance (id,tenant_id,definition_id,definition_version,subject_kind,subject_id,subject_revision,business_scope_json,status,current_step,revision,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,` + stamp + `,` + stamp + `)`
 	if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, insert), string(input.ID), string(input.Tenant), string(input.Definition.ID), input.Definition.Version, input.Subject.Kind, input.Subject.ID, input.Subject.Revision, businessScopeJSON, string(contract.InstanceReady), string(input.Definition.Entry)); err != nil {
