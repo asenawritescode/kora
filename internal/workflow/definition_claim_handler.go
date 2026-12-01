@@ -57,13 +57,6 @@ func GrantAllows(execution policy.Execution, required policy.Grant, scope contra
 	return workflowGrantAllows(execution, required, scope)
 }
 
-func workflowReadGrant(execution policy.Execution, resource string, scope contract.BusinessScope) (policy.Grant, bool) {
-	if scope.Kind == contract.ScopeKindTenant {
-		return execution.GrantFor(resource, "read")
-	}
-	return execution.GrantForScope(resource, "read", scope)
-}
-
 // DefinitionClaimHandler loads the instance's immutable pinned definition and
 // executes one action, condition, end, or transactionally-created human wait
 // step. Timed and event waits require a separate durable continuation worker.
@@ -347,11 +340,9 @@ func (h *DefinitionClaimHandler) handleCondition(ctx context.Context, claim Clai
 	if !execution.Valid() || execution.Tenant() != claim.Tenant || execution.Actor().PrincipalType != contract.PrincipalService {
 		return h.failCondition(ctx, claim, "workflow condition identity is invalid")
 	}
-	readGrant, allowed := workflowReadGrant(execution, instance.Subject.Kind, instance.BusinessScope)
-	if !allowed || readGrant.OwnerOnly {
-		// A workflow service has no authenticated human subject against which an
-		// owner-only grant can be evaluated. Do not treat the workflow starter or
-		// a recorded request assignee as current authorization.
+	// A workflow reads its own subject record and nothing else: no table grant,
+	// and not the permissions of whoever started it.
+	if err := NewSubjectRead(instance.Subject).Authorize(instance.Subject.Kind, instance.Subject.ID); err != nil {
 		return h.failCondition(ctx, claim, "workflow condition is not authorized to read its subject")
 	}
 	expressionText, err := ConditionExpression(step.Condition)

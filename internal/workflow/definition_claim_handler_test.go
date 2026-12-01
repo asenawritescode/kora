@@ -153,28 +153,38 @@ func newDefinitionHandlerWithGrants(t *testing.T, store *externalDispatchStore, 
 	return handler, registration
 }
 
-func TestDefinitionClaimHandlerRequiresUnscopedSubjectReadGrantForConditions(t *testing.T) {
+// TestDefinitionClaimHandlerConditionReadsOnlyItsOwnSubject proves a condition
+// reads its own subject without any table read grant, and that an instance
+// without a complete subject never reaches the scope.
+func TestDefinitionClaimHandlerConditionReadsOnlyItsOwnSubject(t *testing.T) {
 	condition := contract.StepDefinition{ID: "branch", Kind: contract.StepCondition, Condition: &contract.ConditionSpec{Expression: "amount > 0", IfTrue: "success", IfFalse: "failure"}}
 	definition := contract.WorkflowDefinition{ID: "flow", Version: 1, Entry: "branch", Steps: []contract.StepDefinition{condition}}
 	claim := externalClaim()
 	claim.StepID = "branch"
 	for _, tc := range []struct {
-		name   string
-		grants []policy.Grant
+		name      string
+		grants    []policy.Grant
+		subject   contract.SubjectRef
+		wantCalls int
+		want      contract.InstanceStatus
 	}{
-		{name: "missing", grants: []policy.Grant{testActionGrant()}},
-		{name: "owner scoped", grants: []policy.Grant{{Resource: "Invoice", Operation: "read", OwnerOnly: true}, testActionGrant()}},
+		{name: "no read grant", grants: []policy.Grant{testActionGrant()}, subject: contract.SubjectRef{Kind: "Invoice", ID: "INV-1", Revision: "4"}, wantCalls: 1, want: contract.InstanceReady},
+		{name: "owner scoped grant", grants: []policy.Grant{{Resource: "Invoice", Operation: "read", OwnerOnly: true}, testActionGrant()}, subject: contract.SubjectRef{Kind: "Invoice", ID: "INV-1", Revision: "4"}, wantCalls: 1, want: contract.InstanceReady},
+		{name: "no subject record", grants: []policy.Grant{testActionGrant()}, subject: contract.SubjectRef{Kind: "Invoice", Revision: "4"}, wantCalls: 0, want: contract.InstanceFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &externalDispatchStore{}
 			scopes := &countingConditionScope{scope: claimHandlerScope{value: expression.NumberValue(2)}}
 			handler, _ := newDefinitionHandlerWithGrants(t, store, definition, scopes.scope, tc.grants)
+			instances := handler.instances.(claimHandlerInstances)
+			instances.instance.Subject = tc.subject
+			handler.instances = instances
 			handler.conditions = scopes
 			if err := handler.HandleClaim(context.Background(), claim); err != nil {
-				t.Fatalf("persist terminal authorization failure: %v", err)
+				t.Fatalf("handle condition: %v", err)
 			}
-			if scopes.calls != 0 || store.commit == nil || store.commit.Status != contract.InstanceFailed {
-				t.Fatalf("unauthorized condition reached scope/commit: calls=%d commit=%+v", scopes.calls, store.commit)
+			if scopes.calls != tc.wantCalls || store.commit == nil || store.commit.Status != tc.want {
+				t.Fatalf("condition: calls=%d commit=%+v, want calls=%d status=%s", scopes.calls, store.commit, tc.wantCalls, tc.want)
 			}
 		})
 	}

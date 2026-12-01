@@ -153,7 +153,7 @@ func (a recordNotificationWorkflowAction) Execute(ctx context.Context, action wo
 	if err := checkNotificationFields(dt, config.Entries(), email); err != nil {
 		return workflow.ActionResult{}, err
 	}
-	data, err := a.loadNotificationRecord(ctx, dt, action.Subject.ID)
+	data, err := a.loadNotificationRecord(ctx, workflow.NewSubjectRead(action.Subject), dt, action.Subject.ID)
 	if err != nil {
 		return workflow.ActionResult{}, err
 	}
@@ -214,8 +214,12 @@ func checkNotificationFields(dt *doctype.DocType, entries []workflow.Notificatio
 	return nil
 }
 
-// loadNotificationRecord reads the subject row as string values keyed by column.
-func (a recordNotificationWorkflowAction) loadNotificationRecord(ctx context.Context, dt *doctype.DocType, id string) (map[string]string, error) {
+// loadNotificationRecord reads the subject row as string values keyed by
+// column. read must allow the record: a workflow reads its own subject only.
+func (a recordNotificationWorkflowAction) loadNotificationRecord(ctx context.Context, read workflow.SubjectRead, dt *doctype.DocType, id string) (map[string]string, error) {
+	if err := read.Authorize(dt.Name, id); err != nil {
+		return nil, err
+	}
 	rows, err := a.database.QueryContext(ctx, db.Rebind(a.dialect, "SELECT * FROM "+a.dialect.QuoteIdent(dt.RawTableName())+" WHERE "+a.dialect.QuoteIdent("name")+" = ?"), id)
 	if err != nil {
 		return nil, fmt.Errorf("load notification record: %w", err)
@@ -348,10 +352,9 @@ func (a recordEmailWorkflowAction) Execute(ctx context.Context, actionContext wo
 	if !isWorkflowEmailField(field) {
 		return workflow.ActionResult{}, contract.NewError(contract.CodeValidationFailed, "recipient must be an Email field on the workflow table")
 	}
-	query := "SELECT " + a.dialect.QuoteIdent(field.Fieldname) + " FROM " + a.dialect.QuoteIdent(dt.RawTableName()) + " WHERE " + a.dialect.QuoteIdent("name") + " = ?"
-	var recipient string
-	if err := a.database.QueryRowContext(ctx, db.Rebind(a.dialect, query), actionContext.Subject.ID).Scan(&recipient); err != nil {
-		return workflow.ActionResult{}, fmt.Errorf("load email recipient from workflow record: %w", err)
+	recipient, err := a.loadRecipient(ctx, workflow.NewSubjectRead(actionContext.Subject), dt, field, actionContext.Subject.ID)
+	if err != nil {
+		return workflow.ActionResult{}, err
 	}
 	address, err := mail.ParseAddress(strings.TrimSpace(recipient))
 	if err != nil || address.Address != strings.TrimSpace(recipient) {
@@ -365,4 +368,18 @@ func (a recordEmailWorkflowAction) Execute(ctx context.Context, actionContext wo
 	}
 	result, _ := json.Marshal(map[string]bool{"sent": true})
 	return workflow.ActionResult{Schema: emailWorkflowOutputSchema, Data: result}, nil
+}
+
+// loadRecipient reads the email field of record id. read must allow the
+// record: a workflow reads its own subject only.
+func (a recordEmailWorkflowAction) loadRecipient(ctx context.Context, read workflow.SubjectRead, dt *doctype.DocType, field *doctype.Field, id string) (string, error) {
+	if err := read.Authorize(dt.Name, id); err != nil {
+		return "", err
+	}
+	query := "SELECT " + a.dialect.QuoteIdent(field.Fieldname) + " FROM " + a.dialect.QuoteIdent(dt.RawTableName()) + " WHERE " + a.dialect.QuoteIdent("name") + " = ?"
+	var recipient string
+	if err := a.database.QueryRowContext(ctx, db.Rebind(a.dialect, query), id).Scan(&recipient); err != nil {
+		return "", fmt.Errorf("load email recipient from workflow record: %w", err)
+	}
+	return recipient, nil
 }

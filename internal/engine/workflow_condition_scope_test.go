@@ -13,9 +13,10 @@ import (
 	"github.com/asenawritescode/kora/internal/doctype"
 	knet "github.com/asenawritescode/kora/internal/net"
 	"github.com/asenawritescode/kora/internal/policy"
+	"github.com/asenawritescode/kora/internal/workflow"
 )
 
-func TestTenantWorkflowConditionScopeRequiresGrantAndProjectsCurrentVisibleFields(t *testing.T) {
+func TestTenantWorkflowConditionScopeReadsOnlyItsSubjectAndProjectsVisibleFields(t *testing.T) {
 	database, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal("create SQL mock:", err)
@@ -43,17 +44,16 @@ func TestTenantWorkflowConditionScopeRequiresGrantAndProjectsCurrentVisibleField
 		}
 		return exec
 	}
-	if _, err := provider.Scope(context.Background(), service(), instance); err == nil {
-		t.Fatal("scope accepted missing subject read grant")
-	}
-	if _, err := provider.Scope(context.Background(), service(policy.Grant{Resource: "Invoice", Operation: "read", OwnerOnly: true}), instance); err == nil {
-		t.Fatal("scope accepted owner-only grant without a verified human owner")
+	// Any other record of the table is denied before a query runs.
+	if _, err := provider.readSubject(context.Background(), workflow.NewSubjectRead(instance.Subject), dt, "INV-2", contract.BusinessScope{}); err == nil {
+		t.Fatal("workflow read a record other than its subject")
 	}
 	query := "SELECT title, secret, amount, password, name, owner, creation, modified, modified_by, doc_status, revision FROM `tabInvoice` WHERE name = ?"
 	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs("INV-1").WillReturnRows(sqlmock.NewRows([]string{
 		"title", "secret", "amount", "password", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision",
 	}).AddRow("Office chairs", "classified", "42.5", "secret-hash", "INV-1", "user-1", time.Now(), time.Now(), "user-1", 0, 7))
-	scope, err := provider.Scope(context.Background(), service(policy.Grant{Resource: "Invoice", Operation: "read"}), instance)
+	// No table read grant: the workflow reads its own subject record.
+	scope, err := provider.Scope(context.Background(), service(), instance)
 	if err != nil {
 		t.Fatal("load authorized scope:", err)
 	}
