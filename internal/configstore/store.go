@@ -188,7 +188,7 @@ func (s *Store) LoadAll(site string) ([]*doctype.DocType, error) {
 
 	// Group fields by parent doctype.
 	for _, dt := range doctypes {
-		dt.Fields = allFields[dt.Name]
+		dt.Fields = keepOptionMeanings(allFields[dt.Name], dt.Fields)
 	}
 
 	return doctypes, nil
@@ -319,6 +319,19 @@ func (s *Store) loadAllFields(site string) (map[string][]doctype.Field, error) {
 	}
 
 	return result, rows.Err()
+}
+
+// keepOptionMeanings copies each field's option meanings from the stored config, since
+// _kora_field has no column for them.
+func keepOptionMeanings(fields, configured []doctype.Field) []doctype.Field {
+	meanings := make(map[string]map[string]doctype.StatusMeaning, len(configured))
+	for _, f := range configured {
+		meanings[f.Fieldname] = f.OptionMeanings
+	}
+	for i := range fields {
+		fields[i].OptionMeanings = meanings[fields[i].Fieldname]
+	}
+	return fields
 }
 
 // boolToInt converts a bool to 0/1 for MySQL TINYINT columns.
