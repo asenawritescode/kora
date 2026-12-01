@@ -1,9 +1,12 @@
 package ai
 
 import (
+	"net/http"
+
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/gin-gonic/gin"
 	"log/slog"
 	"sync"
 	"time"
@@ -107,4 +110,43 @@ func recordProviderAttempts(ctx context.Context, db *sql.DB, base contract.Usage
 		event.Attribution = usageAttribution(reply.Model)
 		_ = RecordUsage(ctx, db, event)
 	}
+}
+
+// refusedRun is a run the turn refused after storing it, and why.
+type refusedRun struct {
+	ID, Site, ConversationID, Channel, Message, Reason string
+}
+
+// failRefusedRun marks a stored run failed when the turn refuses it before any round (over the token budget), so it
+// does not stay in planning.
+func failRefusedRun(ctx context.Context, db *sql.DB, run refusedRun) {
+	saveRunProgress(ctx, db, RunRecord{ID: run.ID, Site: run.Site, ConversationID: run.ConversationID, Channel: run.Channel, Status: string(RunStatusFailed), InputMessage: run.Message, ErrorMessage: truncateScript(run.Reason, 240), CompletedAt: time.Now().UTC()})
+}
+
+// turnBudget is what a turn asks of the site's token budget: its run, model, prompt size and AI config.
+type turnBudget struct {
+	Run          refusedRun
+	Model        string
+	PromptTokens int
+	Config       AIConfig
+}
+
+// reserveTurnBudget reserves the turn's tokens. A prompt over the budget, or a reservation the site's budget refuses,
+// marks the run failed and answers the refusal with ok false.
+func reserveTurnBudget(ctx context.Context, db *sql.DB, b turnBudget) (reservation BudgetReservation, refused ChatOutcome, ok bool) {
+	if b.PromptTokens > b.Config.TokenBudget {
+		return BudgetReservation{}, refuseRun(ctx, db, b.Run, "AI request exceeds the configured token budget."), false
+	}
+	reservation, err := ReserveBudget(ctx, db, BudgetRequest{Site: b.Run.Site, Model: b.Model, RequestedTokens: b.PromptTokens + b.Config.MaxTokensPerCall, Budget: b.Config.TokenBudget, Note: "chat request"})
+	if err != nil {
+		return BudgetReservation{}, refuseRun(ctx, db, b.Run, err.Error()), false
+	}
+	return reservation, ChatOutcome{}, true
+}
+
+// refuseRun marks the run failed with reason and returns the 400 the person sees.
+func refuseRun(ctx context.Context, db *sql.DB, run refusedRun, reason string) ChatOutcome {
+	run.Reason = reason
+	failRefusedRun(ctx, db, run)
+	return failOutcome(http.StatusBadRequest, gin.H{"error": gin.H{"message": reason}})
 }

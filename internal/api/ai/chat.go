@@ -442,7 +442,9 @@ func openTurn(ctx context.Context, turn ChatTurn, req ChatRequest, runID, subjec
 // returns the outcome. The workspace chat and the channel chat both run it.
 func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOutcome) {
 	tx, reg, siteName, currentUser := turn.Tx, turn.Registry, turn.Site, turn.User
-	requestCtx := WithDialect(ctx, tx.Dialect)
+	// The turn's store writes don't depend on the client's connection: closing the panel stops waiting, not the run,
+	// and a Stop drops the connection before it cancels. Only Stop (turnCtx below) interrupts the provider call.
+	requestCtx := WithDialect(context.WithoutCancel(ctx), tx.Dialect)
 	currency := chatSiteCurrency(requestCtx, tx, siteName)
 	if len(req.Context.ThreadID) > 100 {
 		return failOutcome(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid conversation identifier."}})
@@ -493,17 +495,14 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 	// Build the initial AI request body. Tools and tool_choice persist across all rounds.
 	aiBody := providerBody(model, messages, functions, cfg.MaxTokensPerCall)
 
-	if estimatePromptTokens(messages, functions) > cfg.TokenBudget {
-		out = failOutcome(http.StatusBadRequest, gin.H{
-			"error": gin.H{"message": "AI request exceeds the configured token budget."},
-		})
-		return
-	}
-	reservation, err := ReserveBudget(requestCtx, tx.DB, BudgetRequest{Site: siteName, Model: model, RequestedTokens: estimatePromptTokens(messages, functions) + cfg.MaxTokensPerCall, Budget: cfg.TokenBudget, Note: "chat request"})
-	if err != nil {
-		out = failOutcome(http.StatusBadRequest, gin.H{
-			"error": gin.H{"message": err.Error()},
-		})
+	reservation, refused, ok := reserveTurnBudget(requestCtx, tx.DB, turnBudget{
+		Run:          refusedRun{ID: runID, Site: siteName, ConversationID: conversationID, Channel: turn.channel(), Message: req.Message},
+		Model:        model,
+		PromptTokens: estimatePromptTokens(messages, functions),
+		Config:       cfg,
+	})
+	if !ok {
+		out = refused
 		return
 	}
 	defer func() {
