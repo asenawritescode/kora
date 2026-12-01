@@ -1022,7 +1022,8 @@
             "LEASE_LOST",
             "OUTCOME_UNKNOWN",
             "UNSUPPORTED_VERSION",
-            "INTERNAL_ERROR"
+            "INTERNAL_ERROR",
+            "recipient.empty"
           ],
           "type": "string"
         }
@@ -1992,7 +1993,8 @@
             "LEASE_LOST",
             "OUTCOME_UNKNOWN",
             "UNSUPPORTED_VERSION",
-            "INTERNAL_ERROR"
+            "INTERNAL_ERROR",
+            "recipient.empty"
           ],
           "type": "string"
         },
@@ -4115,7 +4117,8 @@
             "LEASE_LOST",
             "OUTCOME_UNKNOWN",
             "UNSUPPORTED_VERSION",
-            "INTERNAL_ERROR"
+            "INTERNAL_ERROR",
+            "recipient.empty"
           ],
           "type": "string"
         }
@@ -5061,7 +5064,8 @@
             "LEASE_LOST",
             "OUTCOME_UNKNOWN",
             "UNSUPPORTED_VERSION",
-            "INTERNAL_ERROR"
+            "INTERNAL_ERROR",
+            "recipient.empty"
           ],
           "type": "string"
         },
@@ -6189,7 +6193,8 @@
       "LEASE_LOST",
       "OUTCOME_UNKNOWN",
       "UNSUPPORTED_VERSION",
-      "INTERNAL_ERROR"
+      "INTERNAL_ERROR",
+      "recipient.empty"
     ],
     "DesiredStatus": [
       "planned",

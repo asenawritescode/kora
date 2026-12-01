@@ -59,6 +59,8 @@ const (
 	CodeOutcomeUnknown        Code = "OUTCOME_UNKNOWN"
 	CodeUnsupportedVersion    Code = "UNSUPPORTED_VERSION"
 	CodeInternal              Code = "INTERNAL_ERROR"
+	// CodeRecipientEmpty is returned when a notification resolves to no one to notify.
+	CodeRecipientEmpty Code = "recipient.empty"
 )
 
 // PrincipalType classifies the kind of authenticated principal carrying out an
@@ -120,6 +122,8 @@ func NormalizeCode(s string) Code {
 		return CodeOutcomeUnknown
 	case "UNSUPPORTED_VERSION":
 		return CodeUnsupportedVersion
+	case "recipient.empty":
+		return CodeRecipientEmpty
 	default:
 		return CodeInternal
 	}
