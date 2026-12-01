@@ -1,6 +1,7 @@
 package doctype
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -87,6 +88,10 @@ func TestDeclaredMeaningsRoundTripAndStaySafe(t *testing.T) {
 	exported, err := yaml.Marshal(dt)
 	if err != nil || !strings.Contains(string(exported), "status_field: state") || !strings.Contains(string(exported), "Closed: done") {
 		t.Fatalf("YAML export = %s, %v", exported, err)
+	}
+	wire, err := json.Marshal(dt) // what the doctype API serves the Tables editor
+	if err != nil || !strings.Contains(string(wire), `"status_field":"state","total_field":"amount"`) || !strings.Contains(string(wire), `"option_meanings":{"Closed":"done","Open":"start"}`) {
+		t.Fatalf("doctype JSON = %s, %v", wire, err)
 	}
 	bare, err := ParseYAML(meaningsDoc(`""`, `""`, "      {}"), "ticket.yaml")
 	if err != nil {

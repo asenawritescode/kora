@@ -3,6 +3,7 @@
 package configstore_test
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/disposabledb"
 	"github.com/asenawritescode/kora/internal/doctype"
+	"github.com/asenawritescode/kora/internal/site"
 )
 
 func TestDeclaredMeaningsRoundTripAcrossDialects(t *testing.T) {
@@ -25,10 +27,8 @@ func TestDeclaredMeaningsRoundTripAcrossDialects(t *testing.T) {
 			}
 			database := disposabledb.Open(t, tc.driver, dsn).DB
 			dialect := db.Resolve(tc.driver)
-			for _, statement := range dialect.SystemTableSQL() {
-				if _, err := database.Exec(statement); err != nil {
-					t.Fatal(err)
-				}
+			if err := site.BootstrapSystemTables(context.Background(), database, dialect); err != nil {
+				t.Fatal(err)
 			}
 			dt := &doctype.DocType{Name: "Ticket", Module: "Desk", StatusField: "state", TotalField: "amount", Fields: []doctype.Field{
 				{Fieldname: "state", Fieldtype: "Select", Options: "Open\nClosed", OptionMeanings: map[string]doctype.StatusMeaning{"Open": doctype.MeaningStart, "Closed": doctype.MeaningDone}},
