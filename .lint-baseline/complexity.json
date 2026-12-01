@@ -403,10 +403,6 @@
    "cognitive": 16,
    "cyclomatic": 16
   },
-  "internal/api::(*workflowHandler).capabilities": {
-   "cognitive": 20,
-   "cyclomatic": 22
-  },
   "internal/api::(importGrouping).assemble": {
    "cognitive": 39,
    "cyclomatic": 24
@@ -568,9 +564,6 @@
   },
   "internal/api::buildTransactionChildren": {
    "cognitive": 18
-  },
-  "internal/api::capabilities": {
-   "statements": 43
   },
   "internal/api::configuredTransactionLineRecords": {
    "cognitive": 51,
@@ -1198,8 +1191,8 @@
   },
   "internal/doctype::writeSExprField": {
    "cognitive": 26,
-   "cyclomatic": 24,
-   "statements": 52
+   "cyclomatic": 23,
+   "statements": 49
   },
   "internal/doctype::writeSExprPermission": {
    "cognitive": 18,

@@ -46,6 +46,7 @@ func (e *YAMLSyntaxError) Error() string {
 func strictUnmarshal(data []byte, v interface{}, context string) ([]YAMLSyntaxError, error) {
 	// First, check for unknown keys by parsing the YAML structure.
 	unknownKeys := append(findUnknownKeys(data, v), findFactUnknownKeys(data)...)
+	unknownKeys = append(unknownKeys, findMeaningUnknownKeys(data)...)
 	if len(unknownKeys) > 0 {
 		errs := make([]YAMLSyntaxError, len(unknownKeys))
 		for i, uk := range unknownKeys {
@@ -480,7 +481,7 @@ func (d *DocType) Validate() error {
 	if d.TitleField == "" {
 		d.TitleField = "name"
 	}
-	if err := d.validateNamingSeries(); err != nil {
+	if err := d.validateSetup(); err != nil {
 		return err
 	}
 
@@ -1000,7 +1001,7 @@ func ValidateYAML(data []byte) ([]YAMLSyntaxError, []*ValidationError, error) {
 
 	syntaxErrs := make([]YAMLSyntaxError, len(unknowns))
 	for i, u := range unknowns {
-		if suggestion := suggestField(u.Key, knownDocTypeFields); suggestion != "" {
+		if suggestion := suggestField(u.Key, knownDocTypeFields); u.Detail == "" && suggestion != "" {
 			u.Detail = fmt.Sprintf("did you mean %q?", suggestion)
 		}
 		syntaxErrs[i] = u
