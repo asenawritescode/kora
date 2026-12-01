@@ -259,6 +259,7 @@ func writeSExprDocType(b *strings.Builder, dt *DocType, indent string) {
 		{"module-ownership-mode", dt.ModuleOwnershipMode}, {"business-scope-policy", string(dt.BusinessScopePolicy)},
 		{"business-scope-field", dt.BusinessScopeField}, {"resource-name", dt.ResourceName},
 		{"business-resource-type", dt.BusinessResourceType}, {"business-identity-field", dt.BusinessIdentityField},
+		{"status-field", dt.StatusField}, {"total-field", dt.TotalField},
 	} {
 		if kv[1] != "" {
 			props = append(props, sExprProp{kv[0], quoteSExprString(kv[1])})
@@ -361,14 +362,13 @@ func writeSExprField(b *strings.Builder, f Field, indent string) {
 	if f.RenamedFrom != "" {
 		props = append(props, sExprProp{"renamed-from", quoteSExprString(f.RenamedFrom)})
 	}
-	if f.LinkedField != "" {
-		props = append(props, sExprProp{"linked-field", quoteSExprString(f.LinkedField)})
-	}
-	if f.Computed != "" {
-		props = append(props, sExprProp{"computed", quoteSExprString(f.Computed)})
-	}
-	if f.DependencyScope != "" {
-		props = append(props, sExprProp{"dependency-scope", quoteSExprString(f.DependencyScope)})
+	for _, kv := range [][2]string{
+		{"linked-field", f.LinkedField}, {"computed", f.Computed},
+		{"dependency-scope", f.DependencyScope}, {"option-meanings-json", f.optionMeaningsJSON()},
+	} {
+		if kv[1] != "" {
+			props = append(props, sExprProp{kv[0], quoteSExprString(kv[1])})
+		}
 	}
 
 	subIndent := indent + "  "
@@ -1301,6 +1301,8 @@ func applyDocTypeKeywords(dt *DocType, kw map[string]string) {
 	dt.ResourceName = kw["resource-name"]
 	dt.BusinessResourceType = kw["business-resource-type"]
 	dt.BusinessIdentityField = kw["business-identity-field"]
+	dt.StatusField = kw["status-field"]
+	dt.TotalField = kw["total-field"]
 	dt.AppendOnly = kwBool(kw, "append-only")
 	if raw := kw["reference-rule-json"]; raw != "" {
 		var v contract.ReferenceRule
@@ -1389,6 +1391,9 @@ func applyFieldKeywords(f *Field, kw map[string]string) {
 	f.LinkedField = kw["linked-field"]
 	f.Computed = kw["computed"]
 	f.DependencyScope = kw["dependency-scope"]
+	if raw := kw["option-meanings-json"]; raw != "" {
+		_ = json.Unmarshal([]byte(raw), &f.OptionMeanings) // a damaged value leaves the field without meanings
+	}
 }
 
 func parseConstraint(node *sNode) (*Constraint, error) {

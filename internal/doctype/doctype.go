@@ -40,6 +40,10 @@ type DocType struct {
 	Facts                 *FactModel                 `yaml:"facts" json:"facts,omitempty"`
 	// NamingSeries configures generated record names, e.g. "INV-.YYYY.-.#####".
 	NamingSeries string `yaml:"naming_series,omitempty" json:"naming_series,omitempty"`
+	// StatusField names the Select field that holds the record's status; its option_meanings say
+	// what each status means. TotalField names the Currency or Float field holding the record's total.
+	StatusField string `yaml:"status_field,omitempty" json:"status_field,omitempty"`
+	TotalField  string `yaml:"total_field,omitempty" json:"total_field,omitempty"`
 
 	metadataReady      bool
 	dataFields         []Field
@@ -357,6 +361,8 @@ type Field struct {
 	Precision                *int                    `yaml:"precision,omitempty" json:"precision,omitempty"`
 	ReferenceRule            *contract.ReferenceRule `yaml:"reference_rule,omitempty" json:"reference_rule,omitempty"`
 	HistoricalSnapshotSchema *contract.SchemaRef     `yaml:"historical_snapshot_schema,omitempty" json:"historical_snapshot_schema,omitempty"`
+	// OptionMeanings maps options of the table's status field to what they mean; any option may be left out.
+	OptionMeanings map[string]StatusMeaning `yaml:"option_meanings,omitempty" json:"option_meanings,omitempty"`
 }
 
 // IsDataField returns true if this field maps to a database column.
