@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strconv"
@@ -1231,37 +1232,11 @@ func (d *Dispatcher) Run(ctx context.Context, limit int) (int, error) {
 			if !d.matchesWorkerEvent(name, event.Type) {
 				continue
 			}
-			c := &Consumer{DB: d.DB, Name: name, Dialect: d.Dialect}
-			release, err := d.acquireWork(ctx)
-			if err != nil {
+			if err := d.deliverPlain(ctx, name, worker, id, event); err != nil {
 				allOK = false
-				continue
-			}
-			seen, err := c.HasSeen(ctx, id)
-			release()
-			if err != nil {
-				allOK = false
-				continue
-			}
-			if seen {
-				continue // already processed by this consumer
-			}
-			if err := worker(ctx, event); err != nil {
-				allOK = false
-				continue
-			}
-			// Record the receipt after a successful effect; a crash between the
-			// effect and the receipt means a rare duplicate effect, which is the
-			// documented at-least-once tradeoff (idempotency keys further harden it).
-			release, err = d.acquireWork(ctx)
-			if err != nil {
-				allOK = false
-				continue
-			}
-			err = c.RecordReceiptSequence(ctx, id, event.Site, string(event.Sequence))
-			release()
-			if err != nil {
-				allOK = false
+				if errors.Is(err, errFailureNotRecorded) {
+					return processed, err
+				}
 			}
 		}
 		for name, worker := range d.TransactionalWorkers {
@@ -1300,6 +1275,42 @@ func (d *Dispatcher) Run(ctx context.Context, limit int) (int, error) {
 		}
 	}
 	return processed, nil
+}
+
+// errFailureNotRecorded marks a consumer failure whose delivery-failure row
+// could not be written; the dispatch pass stops on it.
+var errFailureNotRecorded = errors.New("outbox: consumer failure was not recorded")
+
+// deliverPlain runs one plain worker on an event it has not seen and records
+// its receipt after the effect. A crash between the effect and the receipt
+// means a rare duplicate effect, the documented at-least-once tradeoff. A
+// worker error is logged without record contents and recorded as a delivery
+// failure, so it counts toward quarantine like a transactional failure. A nil
+// result means the event is done for this consumer.
+func (d *Dispatcher) deliverPlain(ctx context.Context, name string, worker Worker, id string, event contract.EventEnvelope) error {
+	c := &Consumer{DB: d.DB, Name: name, Dialect: d.Dialect}
+	release, err := d.acquireWork(ctx)
+	if err != nil {
+		return err
+	}
+	seen, err := c.HasSeen(ctx, id)
+	release()
+	if err != nil || seen {
+		return err
+	}
+	if workErr := worker(ctx, event); workErr != nil {
+		slog.Warn("outbox: local consumer failed", "consumer", name, "error_type", fmt.Sprintf("%T", workErr))
+		if recordErr := d.recordDeliveryFailure(ctx, name, id, event.Site, workErr); recordErr != nil {
+			return fmt.Errorf("%w: %w", errFailureNotRecorded, errors.Join(workErr, recordErr))
+		}
+		return workErr
+	}
+	release, err = d.acquireWork(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return c.RecordReceiptSequence(ctx, id, event.Site, string(event.Sequence))
 }
 
 // recordDeliveryFailure keeps bounded diagnostics and quarantines poison local deliveries.
