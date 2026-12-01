@@ -854,6 +854,14 @@ type RouteOptions struct {
 // explicit cache owner; registry is the fallback used when a request carries
 // no site registry.
 // registerChannelRoutes mounts the managed channel routes: Cloud's session, chat and tool calls.
+// registerAIRunRoutes mounts the run list, run detail, cancel and resume routes under /ai.
+func registerAIRunRoutes(aiGroup *gin.RouterGroup, handler *Handler) {
+	aiGroup.GET("/runs", handler.HandleAIListRuns)
+	aiGroup.GET("/runs/:id", handler.HandleAIRunDetail)
+	aiGroup.POST("/runs/:id/cancel", handler.HandleAICancel)
+	aiGroup.POST("/runs/:id/resume", handler.HandleAIResume)
+}
+
 func registerChannelRoutes(apiGroup *gin.RouterGroup, handler *Handler) {
 	channel := apiGroup.Group("/internal/channel")
 	{
@@ -937,8 +945,7 @@ func RegisterRoutesOnGroup(apiGroup *gin.RouterGroup, registry *doctype.Registry
 			aiGroup.POST("/chat", handler.HandleChat)
 			aiGroup.GET("/approvals", handler.HandleAIListApprovals)
 			aiGroup.POST("/approvals/:id/grant", handler.HandleAIGrantApproval)
-			aiGroup.POST("/runs/:id/cancel", handler.HandleAICancel)
-			aiGroup.POST("/runs/:id/resume", handler.HandleAIResume)
+			registerAIRunRoutes(aiGroup, handler)
 			aiGroup.POST("/retention/cleanup", handler.HandleAIRetentionCleanup)
 		}
 	}

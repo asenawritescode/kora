@@ -20,6 +20,7 @@ const (
 	stopRepeatError stopReason = "repeat_error" // the same tool error code came back twice in a row
 	stopTimeBudget  stopReason = "time_budget"  // the turn ran past turnTimeBudget
 	stopTokenBudget stopReason = "token_budget" // the run used more tokens than the budget
+	stopCancelled   stopReason = "cancelled"    // the run was cancelled by its owner
 )
 
 // turnStops is the repeat and budget state of one turn. A tool call that repeats the previous round's calls is

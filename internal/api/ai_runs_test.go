@@ -46,21 +46,21 @@ func TestHandleAIGrantApprovalTransitionsPendingRow(t *testing.T) {
 	mock.ExpectQuery("SELECT id, site, operation_id, actor_principal_id, actor_principal_type, tool_name, state, target_fingerprint, argument_hash, record_version, requested_at, expires_at, granted_at, granted_by, auth_session_id FROM _kora_ai_approval WHERE id = \\?").
 		WithArgs("approval-1").
 		WillReturnRows(grantedRows)
-	mock.ExpectQuery("SELECT id, site, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
+	mock.ExpectQuery("SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
 		WithArgs("op-1").
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "site", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
-		}).AddRow("op-1", "test.local", "conv-1", "chat", "pending_approval", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "approval required", "", "resume-1", requestedAt, requestedAt, requestedAt, requestedAt, requestedAt))
+			"id", "site", "requested_by", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
+		}).AddRow("op-1", "test.local", "", "conv-1", "chat", "pending_approval", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "approval required", "", "resume-1", requestedAt, requestedAt, requestedAt, requestedAt, requestedAt))
 	mock.ExpectExec("INSERT INTO _kora_ai_run").
 		WithArgs(
-			"op-1", "test.local", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "", "", "resume-1", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			"op-1", "test.local", "", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "", "", "resume-1", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
-	mock.ExpectQuery("SELECT id, site, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
+	mock.ExpectQuery("SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
 		WithArgs("op-1").
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "site", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
-		}).AddRow("op-1", "test.local", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "", "", "resume-1", requestedAt, requestedAt, requestedAt, requestedAt, requestedAt))
+			"id", "site", "requested_by", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
+		}).AddRow("op-1", "test.local", "", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "", "", "resume-1", requestedAt, requestedAt, requestedAt, requestedAt, requestedAt))
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -155,18 +155,23 @@ func TestHandleAIResumeDoesNotLeakRunSummary(t *testing.T) {
 	handler := NewHandler(reg, &orm.TxManager{DB: mockDB, Registry: reg, Dialect: db.Resolve("mysql")})
 
 	now := time.Date(2026, 8, 13, 12, 0, 0, 0, time.UTC)
-	mock.ExpectQuery("SELECT id, site, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
+	mock.ExpectQuery("SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
 		WithArgs("run-1").
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "site", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
-		}).AddRow("run-1", "test.local", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "sensitive summary", "hello", "assistant answer", "", "", "resume-1", now, now, now, now, time.Time{}))
-	mock.ExpectExec("INSERT INTO _kora_ai_run").
-		WillReturnResult(sqlmock.NewResult(1, 1))
-	mock.ExpectQuery("SELECT id, site, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
+			"id", "site", "requested_by", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
+		}).AddRow("run-1", "test.local", "alice", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "sensitive summary", "hello", "assistant answer", "", "", "resume-1", now, now, now, now, time.Time{}))
+	mock.ExpectQuery("SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
 		WithArgs("run-1").
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "site", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
-		}).AddRow("run-1", "test.local", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "sensitive summary", "hello", "assistant answer", "", "", "resume-2", now, now, now, now, time.Time{}))
+			"id", "site", "requested_by", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
+		}).AddRow("run-1", "test.local", "alice", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "sensitive summary", "hello", "assistant answer", "", "", "resume-1", now, now, now, now, time.Time{}))
+	mock.ExpectExec("UPDATE _kora_ai_run").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
+		WithArgs("run-1").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "site", "requested_by", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
+		}).AddRow("run-1", "test.local", "alice", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "sensitive summary", "hello", "assistant answer", "", "", "resume-2", now, now, now, now, time.Time{}))
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -174,6 +179,7 @@ func TestHandleAIResumeDoesNotLeakRunSummary(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: "run-1"}}
 	c.Set("site_db", mockDB)
 	c.Set("site_registry", reg)
+	setAIRunCaller(t, c, "alice")
 
 	handler.HandleAIResume(c)
 
@@ -204,16 +210,18 @@ func TestHandleAICancelMarksRunCancelled(t *testing.T) {
 	handler := NewHandler(reg, &orm.TxManager{DB: mockDB, Registry: reg, Dialect: db.Resolve("mysql")})
 
 	now := time.Date(2026, 8, 13, 13, 0, 0, 0, time.UTC)
-	mock.ExpectQuery("SELECT id, site, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
+	mock.ExpectQuery("SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
 		WithArgs("run-1").
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "site", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
-		}).AddRow("run-1", "test.local", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "", "", "resume-1", now, now, time.Time{}, time.Time{}, time.Time{}))
-	mock.ExpectExec("INSERT INTO _kora_ai_run").
-		WithArgs(
-			"run-1", "test.local", "conv-1", "chat", "cancelled", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "", "stop here", "resume-1",
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-		).
+			"id", "site", "requested_by", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
+		}).AddRow("run-1", "test.local", "alice", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "", "", "resume-1", now, now, time.Time{}, time.Time{}, time.Time{}))
+	mock.ExpectQuery("SELECT id, site, requested_by, conversation_id, channel, status, model, provider, current_step_id, summary, input_message, output_message, error_message, cancel_reason, resume_token, created_at, updated_at, completed_at, cancelled_at, retention_expires_at FROM _kora_ai_run WHERE id = \\?").
+		WithArgs("run-1").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "site", "requested_by", "conversation_id", "channel", "status", "model", "provider", "current_step_id", "summary", "input_message", "output_message", "error_message", "cancel_reason", "resume_token", "created_at", "updated_at", "completed_at", "cancelled_at", "retention_expires_at",
+		}).AddRow("run-1", "test.local", "alice", "conv-1", "chat", "planning", "gpt-4o", "openai_api_key", "step-1", "summary", "hello", "", "", "", "resume-1", now, now, time.Time{}, time.Time{}, time.Time{}))
+	mock.ExpectExec("UPDATE _kora_ai_run").
+		WithArgs("cancelled", "stop here", sqlmock.AnyArg(), sqlmock.AnyArg(), "run-1", "completed", "failed").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectQuery("SELECT id, site, channel, subject_key, title, summary, status, last_run_id, last_message_at, retention_expires_at, created_at, updated_at FROM _kora_ai_conversation WHERE id = \\?").
 		WithArgs("conv-1").
@@ -233,6 +241,7 @@ func TestHandleAICancelMarksRunCancelled(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: "run-1"}}
 	c.Set("site_db", mockDB)
 	c.Set("site_registry", reg)
+	setAIRunCaller(t, c, "alice")
 
 	handler.HandleAICancel(c)
 
@@ -288,5 +297,51 @@ func TestHandleAIRetentionCleanupRemovesExpiredGraph(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet mock expectations: %v", err)
+	}
+}
+
+// setAIRunCaller sets the site and the verified execution of user, the caller the run routes check ownership against.
+func setAIRunCaller(t *testing.T, c *gin.Context, user string) {
+	t.Helper()
+	c.Set("site_name", "test.local")
+	execution, err := policy.NewVerifiedExecution("tenant-stable", contract.ActorContext{
+		PrincipalID: user, PrincipalType: contract.PrincipalHuman, SubjectUserID: user, Site: "test.local",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Set("policy_execution", execution)
+}
+
+func TestRunPageParams(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		query      string
+		wantLimit  int
+		wantOffset int
+		wantOK     bool
+	}{
+		{name: "defaults", query: "", wantLimit: 20, wantOffset: 0, wantOK: true},
+		{name: "explicit page", query: "limit=5&offset=10", wantLimit: 5, wantOffset: 10, wantOK: true},
+		{name: "largest limit", query: "limit=100", wantLimit: 100, wantOK: true},
+		{name: "limit above the maximum", query: "limit=101"},
+		{name: "limit zero", query: "limit=0"},
+		{name: "limit not a number", query: "limit=ten"},
+		{name: "empty limit", query: "limit="},
+		{name: "negative offset", query: "offset=-1"},
+		{name: "offset not a number", query: "offset=x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/ai/runs?"+tc.query, nil)
+			limit, offset, ok := runPageParams(c)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			if ok && (limit != tc.wantLimit || offset != tc.wantOffset) {
+				t.Fatalf("limit, offset = %d, %d; want %d, %d", limit, offset, tc.wantLimit, tc.wantOffset)
+			}
+		})
 	}
 }

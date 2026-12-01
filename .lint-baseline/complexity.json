@@ -148,12 +148,12 @@
    "cognitive": 31
   },
   "internal/api/ai::EnsureAIRunTables": {
-   "lines": 185
+   "lines": 181
   },
   "internal/api/ai::HandleChat": {
-   "cognitive": 93,
-   "cyclomatic": 43,
-   "statements": 62
+   "cognitive": 78,
+   "cyclomatic": 37,
+   "statements": 58
   },
   "internal/api/ai::ValidateProviderProfile": {
    "cyclomatic": 16
@@ -523,7 +523,7 @@
    "statements": 78
   },
   "internal/api::RegisterRoutesOnGroup": {
-   "statements": 65
+   "statements": 64
   },
   "internal/api::RegisterSystemRoutes": {
    "statements": 41

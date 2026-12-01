@@ -31,6 +31,8 @@ type ChatRequest struct {
 	Model        string      `json:"model,omitempty"` // override default model
 	Context      ChatContext `json:"context,omitempty"`
 	DisableTools bool        `json:"disable_tools,omitempty"` // allow safe planning without workspace mutations
+	// RunID is the id the client chose for the run, a ULID no run uses yet. Empty lets the engine choose.
+	RunID string `json:"run_id,omitempty"`
 }
 
 // ChatContext carries lightweight UI context from the workspace shell.
@@ -65,6 +67,8 @@ type ChatResponse struct {
 	Reply  string `json:"reply"`
 	Action string `json:"action,omitempty"` // what the AI did (e.g., "listed 3 customers")
 	RunID  string `json:"run_id,omitempty"`
+	// Status is "cancelled" when the run was cancelled by its owner before the turn answered; the reply is empty then.
+	Status string `json:"status,omitempty"`
 	// Cards are the answer cards of the reply, drawn from its query results.
 	Cards []contract.AnswerCard `json:"cards,omitempty"`
 	// Choices is set when the reply is a clarifying question: the reply is the question.
@@ -389,24 +393,24 @@ func refusalFailure(err error) (outcome ChatOutcome, ok bool) {
 	return failOutcome(refusal.Status, gin.H{"error": gin.H{"code": refusal.Code, "message": refusal.Message}}), true
 }
 
-// HandleChat runs one chat turn for a decoded request: it persists the message, runs the provider and tool loop, and
-// returns the outcome. The workspace chat and the channel chat both run it.
-func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOutcome) {
-	tx, reg, siteName, currentUser := turn.Tx, turn.Registry, turn.Site, turn.User
-	requestCtx := WithDialect(ctx, tx.Dialect)
-	currency := chatSiteCurrency(requestCtx, tx, siteName)
-	if len(req.Context.ThreadID) > 100 {
-		return failOutcome(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid conversation identifier."}})
-	}
-	runID := ulid.Make().String()
-	subjectKey := ConversationSubjectKey(currentUser, req.Context)
-	auditCtx := enrichAuditContext(requestCtx, currentUser, turn.SessionID, turn.CorrelationID, turn.IdempotencyKey)
+// openedTurn is what a turn needs before its first round: the provider, the configuration, the conversation it runs in
+// and the context it is given.
+type openedTurn struct {
+	providerKey, apiKey, baseURL, model string
+	cfg                                 AIConfig
+	conversationID                      string
+	transcript                          []ChatMessage
+	turnContext                         string
+}
 
+// openTurn resolves the provider and configuration of a turn and opens its conversation. ok is false when the turn is
+// refused; refused then holds the answer.
+func openTurn(ctx context.Context, turn ChatTurn, req ChatRequest, runID, subjectKey string) (opened openedTurn, refused ChatOutcome, ok bool) {
+	tx, siteName := turn.Tx, turn.Site
 	// Read the configured AI provider key.
 	providerKey, apiKey, baseURL, model := resolveProvider(tx.DB, siteName, req.Model, tx.Dialect)
 	if apiKey == "" {
-		out = providerNotConfiguredOutcome()
-		return
+		return openedTurn{}, providerNotConfiguredOutcome(), false
 	}
 
 	// Load AI configuration (per-model defaults + site overrides).
@@ -418,26 +422,56 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 		Model:          model,
 		HTTPTimeoutSec: cfg.HTTPTimeoutSec,
 	}); err != nil {
-		out = failOutcome(http.StatusBadRequest, gin.H{
+		return openedTurn{}, failOutcome(http.StatusBadRequest, gin.H{
 			"error": gin.H{"message": "Invalid AI provider configuration: " + err.Error()},
-		})
-		return
+		}), false
 	}
-	if err := EnsureAIRunTables(requestCtx, tx.DB, tx.Dialect); err != nil {
+	if err := EnsureAIRunTables(ctx, tx.DB, tx.Dialect); err != nil {
 		slog.Error("AI run storage initialization failed", "site", siteName, "error", err)
-		out = failOutcome(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "Unable to initialize AI run storage."}})
-		return
+		return openedTurn{}, failOutcome(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "Unable to initialize AI run storage."}}), false
 	}
-	conv, convStatus, convMessage := openConversation(requestCtx, tx, conversationKey{Site: siteName, SubjectKey: subjectKey, RunID: runID, Message: req.Message, Channel: turn.channel()})
+	conv, convStatus, convMessage := openConversation(ctx, tx, conversationKey{Site: siteName, SubjectKey: subjectKey, RunID: runID, Message: req.Message, Channel: turn.channel()})
 	if convStatus != http.StatusOK {
-		out = failOutcome(convStatus, gin.H{"error": gin.H{"message": convMessage}})
+		return openedTurn{}, failOutcome(convStatus, gin.H{"error": gin.H{"message": convMessage}}), false
+	}
+	turnContext := turnContextMessage(businessDayBlurb(ctx, tx.DB, tx.Dialect, siteName, time.Now()), pageContextBlurb(req.Context), followUpBlurb(conv.LastQuestion), turnPreviewsContext(ctx, turn, conv.ID), channelReplyStyle(turn.Channel))
+	return openedTurn{providerKey: providerKey, apiKey: apiKey, baseURL: baseURL, model: model, cfg: cfg, conversationID: conv.ID, transcript: conv.Transcript, turnContext: turnContext}, ChatOutcome{}, true
+}
+
+// HandleChat runs one chat turn for a decoded request: it persists the message, runs the provider and tool loop, and
+// returns the outcome. The workspace chat and the channel chat both run it.
+func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOutcome) {
+	tx, reg, siteName, currentUser := turn.Tx, turn.Registry, turn.Site, turn.User
+	// The turn's store writes don't depend on the client's connection: closing the panel stops waiting, not the run,
+	// and a Stop drops the connection before it cancels. Only Stop (turnCtx below) interrupts the provider call.
+	requestCtx := WithDialect(context.WithoutCancel(ctx), tx.Dialect)
+	currency := chatSiteCurrency(requestCtx, tx, siteName)
+	if len(req.Context.ThreadID) > 100 {
+		return failOutcome(http.StatusBadRequest, gin.H{"error": gin.H{"message": "Invalid conversation identifier."}})
+	}
+	runID, err := chooseRunID(requestCtx, tx.DB, req.RunID)
+	if err != nil {
+		out = runIDFailure(err)
 		return
 	}
-	conversationID, transcript := conv.ID, conv.Transcript
-	turnContext := turnContextMessage(businessDayBlurb(requestCtx, tx.DB, tx.Dialect, siteName, time.Now()), pageContextBlurb(req.Context), followUpBlurb(conv.LastQuestion), turnPreviewsContext(requestCtx, turn, conversationID), channelReplyStyle(turn.Channel))
-	if err := UpsertRun(requestCtx, tx.DB, RunRecord{
+	// Only the provider call runs on turnCtx, so Stop ends it at once; store writes, tools and the budget release keep
+	// requestCtx and finish even after a cancel.
+	turnCtx, endTurn := trackTurn(requestCtx, runID)
+	defer endTurn()
+	subjectKey := ConversationSubjectKey(currentUser, req.Context)
+	auditCtx := enrichAuditContext(requestCtx, currentUser, turn.SessionID, turn.CorrelationID, turn.IdempotencyKey)
+
+	opened, refused, ok := openTurn(requestCtx, turn, req, runID, subjectKey)
+	if !ok {
+		out = refused
+		return
+	}
+	providerKey, apiKey, baseURL, model, cfg := opened.providerKey, opened.apiKey, opened.baseURL, opened.model, opened.cfg
+	conversationID, transcript, turnContext := opened.conversationID, opened.transcript, opened.turnContext
+	if err = InsertRun(requestCtx, tx.DB, RunRecord{
 		ID:             runID,
 		Site:           siteName,
+		RequestedBy:    currentUser,
 		ConversationID: conversationID,
 		Channel:        turn.channel(),
 		Status:         "planning",
@@ -445,7 +479,7 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 		Model:          model,
 		Provider:       providerKey,
 	}); err != nil {
-		out = failOutcome(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "Unable to persist AI run."}})
+		out = runIDFailure(err)
 		return
 	}
 	if err := AppendConversationMessage(requestCtx, tx.DB, MessageRecord{Site: siteName, ConversationID: conversationID, RunID: runID, Role: "user", Content: req.Message, Kind: "message"}); err != nil {
@@ -461,17 +495,14 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 	// Build the initial AI request body. Tools and tool_choice persist across all rounds.
 	aiBody := providerBody(model, messages, functions, cfg.MaxTokensPerCall)
 
-	if estimatePromptTokens(messages, functions) > cfg.TokenBudget {
-		out = failOutcome(http.StatusBadRequest, gin.H{
-			"error": gin.H{"message": "AI request exceeds the configured token budget."},
-		})
-		return
-	}
-	reservation, err := ReserveBudget(requestCtx, tx.DB, BudgetRequest{Site: siteName, Model: model, RequestedTokens: estimatePromptTokens(messages, functions) + cfg.MaxTokensPerCall, Budget: cfg.TokenBudget, Note: "chat request"})
-	if err != nil {
-		out = failOutcome(http.StatusBadRequest, gin.H{
-			"error": gin.H{"message": err.Error()},
-		})
+	reservation, refused, ok := reserveTurnBudget(requestCtx, tx.DB, turnBudget{
+		Run:          refusedRun{ID: runID, Site: siteName, ConversationID: conversationID, Channel: turn.channel(), Message: req.Message},
+		Model:        model,
+		PromptTokens: estimatePromptTokens(messages, functions),
+		Config:       cfg,
+	})
+	if !ok {
+		out = refused
 		return
 	}
 	defer func() {
@@ -493,68 +524,33 @@ func HandleChat(ctx context.Context, turn ChatTurn, req ChatRequest) (out ChatOu
 		out.Usage = runUsage
 		out.ConversationID = conversationID
 	}()
+	runBase := RunRecord{ID: runID, Site: siteName, ConversationID: conversationID, Channel: turn.channel(), Model: model, Provider: providerKey, InputMessage: req.Message}
 
 loop:
 	for round := 0; round < cfg.MaxRounds; round++ {
-		if reason, ok := stops.beforeRound(time.Now()); ok {
+		if reason, ok := roundStop(requestCtx, tx.DB, runID, stops); ok {
 			stop = reason
 			break loop
 		}
 		stepID := ulid.Make().String()
-		_ = UpsertStep(requestCtx, tx.DB, StepRecord{ID: stepID, Site: siteName, RunID: runID, ConversationID: conversationID, StepKey: fmt.Sprintf("round-%d", round+1), Status: "planning"})
-		_ = UpsertTask(requestCtx, tx.DB, TaskRecord{
-			ID:             stepID,
-			Site:           siteName,
-			RunID:          runID,
-			ConversationID: conversationID,
-			Kind:           "round",
-			Title:          fmt.Sprintf("Round %d", round+1),
-			Description:    "Track the model's progress for this round and keep a queue of follow-up work.",
-			Status:         "in_progress",
-			SortOrder:      round + 1,
-		})
-		_ = UpsertRun(requestCtx, tx.DB, RunRecord{
-			ID:             runID,
-			Site:           siteName,
-			ConversationID: conversationID,
-			Channel:        turn.channel(),
-			Status:         "planning",
-			Model:          model,
-			Provider:       providerKey,
-			CurrentStepID:  stepID,
-			InputMessage:   req.Message,
-		})
+		startRound(requestCtx, tx.DB, runBase, stepID, round+1)
 		aiResp, err := callAIWithRetry(providerCall{
+			Ctx:     turnCtx,
 			BaseURL: baseURL,
 			APIKey:  apiKey,
 			Body:    aiBody,
 			Config:  cfg,
 			Headers: gatewayHeadersFor(providerKey, siteName, turn.Channel, runID),
-			Record: func(attempt int, status string, latency time.Duration, reply providerReply, attemptErr error) {
-				tokens := reply.Usage.tokenClasses()
-				if status == "failed" {
-					tokens[contract.UsageClassPartial] = 0
-				}
-				_ = RecordUsage(auditCtx, tx.DB, contract.UsageEvent{
-					Channel:     turn.channel(),
-					RunID:       runID,
-					Site:        siteName,
-					Model:       model,
-					Provider:    providerKey,
-					Attempt:     attempt,
-					Status:      status,
-					Tokens:      tokens,
-					LatencyMs:   latency.Milliseconds(),
-					OccurredAt:  time.Now().UTC(),
-					Attribution: usageAttribution(reply.Model),
-				})
-			},
+			Record:  recordProviderAttempts(auditCtx, tx.DB, contract.UsageEvent{Channel: turn.channel(), RunID: runID, Site: siteName, Model: model, Provider: providerKey}),
 		})
 		if err != nil {
+			if interruptedRun(turnCtx, tx.DB, runID) {
+				out = cancelledOutcome(runID)
+				return
+			}
 			slog.Error("AI provider call failed", "error", err, "round", round)
-			_ = UpdateStepStatus(requestCtx, tx.DB, stepID, StepUpdate{Status: "failed", Summary: err.Error(), ErrorMessage: err.Error()})
-			_ = MarkTaskStatus(requestCtx, tx.DB, stepID, "failed", err.Error())
-			_ = UpsertRun(requestCtx, tx.DB, RunRecord{
+			finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "failed", Summary: err.Error(), ErrorMessage: err.Error()}, TaskStatus: "failed", TaskNotes: err.Error()})
+			saveRunProgress(requestCtx, tx.DB, RunRecord{
 				ID:             runID,
 				Site:           siteName,
 				ConversationID: conversationID,
@@ -598,9 +594,8 @@ loop:
 				fallbackReply = answers.finalReply(lastContent, req.Message)
 			}
 			_ = AppendConversationMessage(requestCtx, tx.DB, MessageRecord{Site: siteName, ConversationID: conversationID, RunID: runID, Role: "assistant", Content: fallbackReply, Kind: "summary", StepID: stepID})
-			_ = UpdateStepStatus(requestCtx, tx.DB, stepID, StepUpdate{Status: "partial", Summary: fallbackReply, ErrorMessage: err.Error()})
-			_ = MarkTaskStatus(requestCtx, tx.DB, stepID, "partial", err.Error())
-			_ = UpsertRun(requestCtx, tx.DB, RunRecord{
+			finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "partial", Summary: fallbackReply, ErrorMessage: err.Error()}, TaskStatus: "partial", TaskNotes: err.Error()})
+			saveRunProgress(requestCtx, tx.DB, RunRecord{
 				ID:             runID,
 				Site:           siteName,
 				ConversationID: conversationID,
@@ -644,11 +639,7 @@ loop:
 		content := safeGetString(msg, "content")
 
 		// Sum the round's usage into the run. Without provider usage, estimate from the content: 4 chars ≈ 1 token.
-		if usage := parseUsage(aiResp); usage.reported() {
-			runUsage = runUsage.add(usage)
-		} else {
-			runUsage.Total += int64(len(content) / 4)
-		}
+		runUsage = addRoundUsage(runUsage, aiResp, content)
 		totalTokens := int(runUsage.Total)
 		_ = RecordAudit(auditCtx, tx.DB, AuditEvent{
 			Site:           siteName,
@@ -675,25 +666,9 @@ loop:
 				out = end.cardOutcome(answers, stepID)
 				return
 			}
-			// Check for textified tool calls before accepting as genuine stop.
-			if hasTextifiedToolCall(content) {
-				slog.Warn("Detected textified tool call in AI response, retrying", "model", model)
-				messages = append(messages, map[string]any{
-					"role":    "user",
-					"content": "You appear to have output a tool call as text instead of using the function calling format. Please use the function calling mechanism to call the appropriate tool.",
-				})
-				aiBody["tool_choice"] = "required"
-				aiBody["messages"] = messages
-				continue
-			}
-
-			// Check for narrate-then-act false finish.
-			if isNarrativePromise(content) && !containsActualData(content) {
-				slog.Warn("Detected narrate-then-act false finish, nudging model")
-				messages = append(messages, map[string]any{
-					"role":    "user",
-					"content": "You mentioned taking an action. Please use the available tools to do so, or explain why you can't.",
-				})
+			// A false stop (a textified tool call, or a promised action with none) goes back to the tools.
+			if nudge, ok := falseStopNudge(content); ok {
+				messages = append(messages, map[string]any{"role": "user", "content": nudge})
 				aiBody["tool_choice"] = "required"
 				aiBody["messages"] = messages
 				continue
@@ -772,10 +747,7 @@ loop:
 			answers.afterToolRound(aiBody, functions)
 
 			// --- Context compaction ---
-			if totalTokens > int(float64(cfg.TokenBudget)*cfg.CompactionThreshold) {
-				messages = compactHistory(messages, 6)
-				slog.Info("Compacted chat history", "round", round, "estimated_tokens", totalTokens)
-			}
+			messages = compactOverThreshold(messages, totalTokens, round, cfg)
 
 			aiBody["messages"] = messages
 			// tools and tool_choice stay in aiBody for all rounds.
@@ -785,13 +757,7 @@ loop:
 			// Truncated. Check for partial tool calls.
 			toolCalls := safeGetSlice(msg, "tool_calls")
 			if len(toolCalls) > 0 && hasMalformedArgs(toolCalls) {
-				// Increase max_tokens for retry.
-				cfg.MaxTokensPerCall *= 2
-				if cfg.MaxTokensPerCall > 16384 {
-					cfg.MaxTokensPerCall = 16384 // hard cap
-				}
-				aiBody["max_tokens"] = cfg.MaxTokensPerCall
-				slog.Warn("Partial tool call detected, increasing max_tokens", "new_max", cfg.MaxTokensPerCall)
+				raiseMaxTokens(&cfg, aiBody)
 				continue
 			}
 			// No partial tool calls — return what we have.
@@ -800,9 +766,8 @@ loop:
 			}
 			content = answers.finalReply(content, req.Message)
 			_ = AppendConversationMessage(requestCtx, tx.DB, MessageRecord{Site: siteName, ConversationID: conversationID, RunID: runID, Role: "assistant", Content: content, Kind: "summary", StepID: stepID})
-			_ = UpdateStepStatus(requestCtx, tx.DB, stepID, StepUpdate{Status: "failed", Summary: content, OutputJSON: content, ErrorMessage: "length"})
-			_ = MarkTaskStatus(requestCtx, tx.DB, stepID, "failed", "length")
-			_ = UpsertRun(requestCtx, tx.DB, RunRecord{
+			finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "failed", Summary: content, OutputJSON: content, ErrorMessage: "length"}, TaskStatus: "failed", TaskNotes: "length"})
+			saveRunProgress(requestCtx, tx.DB, RunRecord{
 				ID:             runID,
 				Site:           siteName,
 				ConversationID: conversationID,
@@ -822,9 +787,8 @@ loop:
 				Reply: "I can't respond to that request due to content policies.",
 				RunID: runID,
 			})
-			_ = UpdateStepStatus(requestCtx, tx.DB, stepID, StepUpdate{Status: "failed", Summary: "content_filter", ErrorMessage: "content_filter"})
-			_ = MarkTaskStatus(requestCtx, tx.DB, stepID, "failed", "content_filter")
-			_ = UpsertRun(requestCtx, tx.DB, RunRecord{
+			finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "failed", Summary: "content_filter", ErrorMessage: "content_filter"}, TaskStatus: "failed", TaskNotes: "content_filter"})
+			saveRunProgress(requestCtx, tx.DB, RunRecord{
 				ID:             runID,
 				Site:           siteName,
 				ConversationID: conversationID,
@@ -842,10 +806,9 @@ loop:
 			if content != "" {
 				content = answers.finalReply(content, req.Message)
 				_ = AppendConversationMessage(requestCtx, tx.DB, MessageRecord{Site: siteName, ConversationID: conversationID, RunID: runID, Role: "assistant", Content: content, Kind: "summary", StepID: stepID})
-				_ = UpdateStepStatus(requestCtx, tx.DB, stepID, StepUpdate{Status: "completed", Summary: content, OutputJSON: content})
-				_ = MarkTaskStatus(requestCtx, tx.DB, stepID, "done", content)
+				finishStep(requestCtx, tx.DB, stepID, stepEnd{Update: StepUpdate{Status: "completed", Summary: content, OutputJSON: content}, TaskStatus: "done", TaskNotes: content})
 				_ = QueueFollowUpTasks(requestCtx, tx.DB, RunScope{Site: siteName, RunID: runID, ConversationID: conversationID}, deriveFollowUpTasks(content, toolResultsFromMessages(messages)))
-				_ = UpsertRun(requestCtx, tx.DB, RunRecord{
+				saveRunProgress(requestCtx, tx.DB, RunRecord{
 					ID:             runID,
 					Site:           siteName,
 					ConversationID: conversationID,
@@ -867,6 +830,10 @@ loop:
 		}
 	}
 
+	if stop == stopCancelled {
+		out = cancelledOutcome(runID)
+		return
+	}
 	// --- Stop at the round cap with a window open: the turn ends with the card of its previews ---
 	if answers.windowOpen() {
 		out = end.cardOutcome(answers, "")
@@ -881,7 +848,7 @@ loop:
 		Action: stopAction(stop),
 		RunID:  runID,
 	})
-	_ = UpsertRun(requestCtx, tx.DB, RunRecord{
+	saveRunProgress(requestCtx, tx.DB, RunRecord{
 		ID:             runID,
 		Site:           siteName,
 		ConversationID: conversationID,
@@ -894,6 +861,62 @@ loop:
 	})
 	_ = SummarizeRun(requestCtx, tx.DB, runID)
 	return
+}
+
+// falseStopNudge returns the user message that sends a turn back to the tools when the model stopped without an answer:
+// a tool call written as text, or a promised action with no data behind it. ok is false for a genuine stop.
+func falseStopNudge(content string) (nudge string, ok bool) {
+	if hasTextifiedToolCall(content) {
+		slog.Warn("Detected textified tool call in AI response, retrying")
+		return "You appear to have output a tool call as text instead of using the function calling format. Please use the function calling mechanism to call the appropriate tool.", true
+	}
+	if isNarrativePromise(content) && !containsActualData(content) {
+		slog.Warn("Detected narrate-then-act false finish, nudging model")
+		return "You mentioned taking an action. Please use the available tools to do so, or explain why you can't.", true
+	}
+	return "", false
+}
+
+// stepEnd is how a round's step ended: the step's update and the status and notes of its task.
+type stepEnd struct {
+	Update     StepUpdate
+	TaskStatus string
+	TaskNotes  string
+}
+
+// finishStep stores how a round's step ended and closes its task.
+func finishStep(ctx context.Context, db *sql.DB, stepID string, end stepEnd) {
+	_ = UpdateStepStatus(ctx, db, stepID, end.Update)
+	_ = MarkTaskStatus(ctx, db, stepID, end.TaskStatus, end.TaskNotes)
+}
+
+// raiseMaxTokens doubles the completion budget for a retry after a truncated tool call, up to the 16384 hard cap.
+func raiseMaxTokens(cfg *AIConfig, aiBody map[string]any) {
+	cfg.MaxTokensPerCall *= 2
+	if cfg.MaxTokensPerCall > 16384 {
+		cfg.MaxTokensPerCall = 16384
+	}
+	aiBody["max_tokens"] = cfg.MaxTokensPerCall
+	slog.Warn("Partial tool call detected, increasing max_tokens", "new_max", cfg.MaxTokensPerCall)
+}
+
+// addRoundUsage adds one round's provider usage to the run. Without provider usage it estimates from the content: 4 chars
+// is about 1 token.
+func addRoundUsage(total Usage, aiResp map[string]any, content string) Usage {
+	if usage := parseUsage(aiResp); usage.reported() {
+		return total.add(usage)
+	}
+	total.Total += int64(len(content) / 4)
+	return total
+}
+
+// compactOverThreshold compacts the history once the run's tokens pass the compaction threshold of its budget.
+func compactOverThreshold(messages []map[string]any, totalTokens, round int, cfg AIConfig) []map[string]any {
+	if totalTokens <= int(float64(cfg.TokenBudget)*cfg.CompactionThreshold) {
+		return messages
+	}
+	slog.Info("Compacted chat history", "round", round, "estimated_tokens", totalTokens)
+	return compactHistory(messages, 6)
 }
 
 // stopAction is the chat response action of a stopped turn. The round cap keeps its own action name.
