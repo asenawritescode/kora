@@ -57,20 +57,9 @@ func runSetup(cmd *cobra.Command, args []string) error {
 
 	slog.Info("starting setup", "site", siteName, "config", setupConfigPath)
 
-	createInput := site.CreateSiteInput{
-		Hostname:           siteName,
-		DBHost:             setupDBHost,
-		DBPort:             setupDBPort,
-		DBName:             setupDBName,
-		DBUser:             setupDBUser,
-		DBPassword:         setupDBPass,
-		AdminEmail:         setupAdminEmail,
-		CloudSubjectID:     setupCloudSubjectID,
-		PlatformDBHost:     os.Getenv("KORA_DB_HOST"),
-		PlatformDBPort:     envIntDefault("KORA_DB_PORT", 0),
-		PlatformDBUser:     os.Getenv("KORA_DB_USER"),
-		PlatformDBPassword: os.Getenv("KORA_DB_PASSWORD"),
-		PlatformDBDSN:      os.Getenv("DB_DSN"),
+	createInput, err := setupCreateInput()
+	if err != nil {
+		return err
 	}
 	tenantConfig := createInput.ResolvedTenantConfig()
 	platformDriver := createInput.PlatformDBType
@@ -106,6 +95,34 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	fmt.Println("└─────────────────────────────────────────────────────┘")
 
 	return nil
+}
+
+// setupCreateInput builds the site creation request from the setup flags and
+// the platform environment. The site is assigned to the deployment this Engine
+// serves, resolved by the same rule as kora serve, so a restart finds it in a
+// local cell instead of the legacy "default" one. Unset deployment settings
+// keep the legacy empty assignment, which a cell-less Engine serves.
+func setupCreateInput() (site.CreateSiteInput, error) {
+	deploymentID, err := localDeploymentIDFromEnv()
+	if err != nil {
+		return site.CreateSiteInput{}, fmt.Errorf("resolve setup deployment: %w", err)
+	}
+	return site.CreateSiteInput{
+		Hostname:           setupSiteName,
+		RuntimeCellID:      deploymentID,
+		DBHost:             setupDBHost,
+		DBPort:             setupDBPort,
+		DBName:             setupDBName,
+		DBUser:             setupDBUser,
+		DBPassword:         setupDBPass,
+		AdminEmail:         setupAdminEmail,
+		CloudSubjectID:     setupCloudSubjectID,
+		PlatformDBHost:     os.Getenv("KORA_DB_HOST"),
+		PlatformDBPort:     envIntDefault("KORA_DB_PORT", 0),
+		PlatformDBUser:     os.Getenv("KORA_DB_USER"),
+		PlatformDBPassword: os.Getenv("KORA_DB_PASSWORD"),
+		PlatformDBDSN:      os.Getenv("DB_DSN"),
+	}, nil
 }
 
 func runSetupSiteCreation(ctx context.Context, tenantConfig *site.Config, platformDriver, platformDSN string, createSite func() (*site.CreateSiteResult, error)) (*site.CreateSiteResult, error) {

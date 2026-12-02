@@ -123,6 +123,15 @@ func enginePlacementConfig(localDeploymentID, managementDeploymentID, legacyCell
 	return localID, nil, nil
 }
 
+// localDeploymentIDFromEnv returns the deployment this Engine serves, using
+// the placement rule of kora serve without its remote endpoint maps.
+func localDeploymentIDFromEnv() (string, error) {
+	localID, _, err := enginePlacementConfig(
+		os.Getenv("KORA_ENGINE_LOCAL_DEPLOYMENT_ID"), os.Getenv("KORA_ENGINE_DEPLOYMENT_ID"), os.Getenv("KORA_ENGINE_CELL_ID"), "", "",
+	)
+	return localID, err
+}
+
 func sameEngineEndpointMap(left, right map[string]string) bool {
 	if len(left) != len(right) {
 		return false
