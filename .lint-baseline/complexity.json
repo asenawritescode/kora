@@ -1794,6 +1794,11 @@
    "cognitive": 30,
    "cyclomatic": 20
   },
+  "internal/outbox::InspectOpenWork": {
+   "cognitive": 34,
+   "cyclomatic": 28,
+   "statements": 68
+  },
   "internal/outbox::PublishDue": {
    "statements": 72
   },
