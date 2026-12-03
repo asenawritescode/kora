@@ -132,6 +132,23 @@ func UpdateActivationOperation(database *sql.DB, dialect db.Dialect, site, versi
 	return nil
 }
 
+// RestartActivationOperation returns a completed operation to requested, so
+// its target content can be activated again after another version replaced it.
+func RestartActivationOperation(database *sql.DB, dialect db.Dialect, site, versionID, kind string) error {
+	result, err := database.Exec(db.Rebind(dialect, `UPDATE _kora_config_operation SET phase = ?, recovery_plan = '', last_error = '', updated_at = CURRENT_TIMESTAMP WHERE site = ? AND version_id = ? AND kind = ? AND phase = ?`), ActivationRequested, site, versionID, kind, ActivationCompleted)
+	if err != nil {
+		return fmt.Errorf("restart activation journal: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("verify activation journal restart: %w", err)
+	}
+	if affected != 1 {
+		return fmt.Errorf("activation operation %q is no longer completed", versionID)
+	}
+	return nil
+}
+
 func UpdateActivationOperationTx(tx *sql.Tx, dialect db.Dialect, site, versionID, kind, phase, ddlPlan, recoveryPlan string) error {
 	result, err := tx.Exec(db.Rebind(dialect, `UPDATE _kora_config_operation SET phase = ?, ddl_plan = ?, recovery_plan = ?, last_error = '', updated_at = CURRENT_TIMESTAMP WHERE site = ? AND version_id = ? AND kind = ? AND phase = ?`), phase, ddlPlan, recoveryPlan, site, versionID, kind, ActivationValidated)
 	if err != nil {

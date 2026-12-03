@@ -484,19 +484,11 @@ func ImportConfigFromSnapshotContext(ctx context.Context, database *sql.DB, regi
 		}
 	}
 	operationID := configImportOperationID(siteName, snapshotBytes)
-	operation, err := configstore.EnsureActivationOperation(database, dialect, siteName, operationID, "import", &snapshotCopy)
+	operation, err := importOperation{database: database, dialect: dialect, site: siteName, id: operationID}.start(ctx, &snapshotCopy)
 	if err != nil {
-		return fmt.Errorf("recording config activation operation: %w", err)
+		return err
 	}
-	if operation.Phase == configstore.ActivationActivated {
-		return fmt.Errorf("config activation operation %s has an invalid activated phase", operationID)
-	}
-	if operation.Phase != configstore.ActivationCompleted && operation.Phase != configstore.ActivationValidated {
-		if err := configstore.UpdateActivationOperation(database, dialect, siteName, operationID, "import", configstore.ActivationApplying, operation.DDLPlan, "resume-from-live-schema", ""); err != nil {
-			return fmt.Errorf("starting config activation operation: %w", err)
-		}
-		operation.Phase = configstore.ActivationApplying
-	}
+	unchanged := operation.Phase == configstore.ActivationCompleted
 	journalPhase := operation.Phase
 	defer func() {
 		if returnErr == nil || journalPhase == configstore.ActivationCompleted {
@@ -535,7 +527,7 @@ func ImportConfigFromSnapshotContext(ctx context.Context, database *sql.DB, regi
 		}
 		journalPhase = configstore.ActivationValidated
 		operation.RecoveryPlan = versionID
-		fmt.Printf("  ✓ Config version %d (%s) created\n", version, versionID)
+		fmt.Printf("Activated config version %d (%s)\n", version, versionID)
 	} else if versionID == "" {
 		return fmt.Errorf("config activation operation %s is missing its committed version reference", operationID)
 	}
@@ -554,27 +546,89 @@ func ImportConfigFromSnapshotContext(ctx context.Context, database *sql.DB, regi
 		return fmt.Errorf("finalizing config activation operation: %w", err)
 	}
 	journalPhase = configstore.ActivationCompleted
+	if !unchanged {
+		printImportChangelog(ctx, database, dialect, versionID)
+	}
+	return nil
+}
 
-	// Print changelog summary.
+// importOperation is the journal entry of one config import, keyed by the
+// site and the imported content.
+type importOperation struct {
+	database *sql.DB
+	dialect  sqlDialect.Dialect
+	site, id string
+}
+
+// start loads or creates the entry. An entry that completed earlier counts as
+// done only while its version is still the Active one: once another version
+// replaced it, the entry is restarted so importing that earlier content
+// activates it again as a new version.
+func (op importOperation) start(ctx context.Context, snapshot *doctype.ConfigSnapshot) (*configstore.ActivationOperation, error) {
+	database, dialect, siteName, operationID := op.database, op.dialect, op.site, op.id
+	operation, err := configstore.EnsureActivationOperation(database, dialect, siteName, operationID, "import", snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("recording config activation operation: %w", err)
+	}
+	switch operation.Phase {
+	case configstore.ActivationActivated:
+		return nil, fmt.Errorf("config activation operation %s has an invalid activated phase", operationID)
+	case configstore.ActivationValidated:
+		return operation, nil
+	case configstore.ActivationCompleted:
+		activeID, activeVersion, err := activeConfigVersion(ctx, database, dialect, siteName)
+		if err != nil {
+			return nil, err
+		}
+		if activeID == strings.TrimSpace(operation.RecoveryPlan) {
+			fmt.Printf("Unchanged: matches active config version %d\n", activeVersion)
+			return operation, nil
+		}
+		if err := configstore.RestartActivationOperation(database, dialect, siteName, operationID, "import"); err != nil {
+			return nil, err
+		}
+		operation.RecoveryPlan = ""
+	}
+	if err := configstore.UpdateActivationOperation(database, dialect, siteName, operationID, "import", configstore.ActivationApplying, operation.DDLPlan, "resume-from-live-schema", ""); err != nil {
+		return nil, fmt.Errorf("starting config activation operation: %w", err)
+	}
+	operation.Phase = configstore.ActivationApplying
+	return operation, nil
+}
+
+// activeConfigVersion returns the id and number of the site's Active config
+// version, or an empty id when the site has none.
+func activeConfigVersion(ctx context.Context, database *sql.DB, dialect sqlDialect.Dialect, siteName string) (string, int, error) {
+	var id string
+	var version int
+	err := database.QueryRowContext(ctx, sqlDialect.Rebind(dialect, "SELECT id, version FROM _kora_config_version WHERE site = ? AND status = 'Active' ORDER BY version DESC LIMIT 1"), siteName).Scan(&id, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, nil
+	}
+	if err != nil {
+		return "", 0, fmt.Errorf("reading active config version: %w", err)
+	}
+	return id, version, nil
+}
+
+// printImportChangelog prints the change summary of the imported version.
+func printImportChangelog(ctx context.Context, database *sql.DB, dialect sqlDialect.Dialect, versionID string) {
 	changelogStr, err := readChangelog(ctx, database, dialect, versionID)
 	if err != nil {
 		fmt.Printf("Warning: config was imported, but its changelog summary could not be read: %v\n", err)
-		return nil
+		return
 	}
-	if changelogStr != "" {
-		var diff doctype.ConfigDiff
-		if json.Unmarshal([]byte(changelogStr), &diff) == nil {
-			if diff.IsBreaking {
-				fmt.Printf("  ⚠️  Warning: %d breaking changes!\n", len(diff.BreakingChanges()))
-				for _, c := range diff.BreakingChanges() {
-					fmt.Printf("     - %s\n", c.Message)
-				}
-			}
-			fmt.Printf("  ✓ %s\n", diff.Summary())
+	var diff doctype.ConfigDiff
+	if changelogStr == "" || json.Unmarshal([]byte(changelogStr), &diff) != nil {
+		return
+	}
+	if diff.IsBreaking {
+		fmt.Printf("  ⚠️  Warning: %d breaking changes!\n", len(diff.BreakingChanges()))
+		for _, c := range diff.BreakingChanges() {
+			fmt.Printf("     - %s\n", c.Message)
 		}
 	}
-
-	return nil
+	fmt.Printf("  ✓ %s\n", diff.Summary())
 }
 
 // withScriptBodies returns snapshot with each script that carries no Source given its
