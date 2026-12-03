@@ -1,6 +1,7 @@
 package doctype
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -129,21 +130,46 @@ func (c *factChecks) bad(field, message string) {
 	c.errs = append(c.errs, CrossFileError{Code: "InvalidFacts", DocType: c.dt.Name, Field: field, Message: message})
 }
 
-// reservedFactColumns are the fixed columns of every fact table.
+// reservedFactColumns are the fixed columns of every fact table and of its daily summary.
 var reservedFactColumns = map[string]bool{
 	"record_id": true, "line_id": true, "legal_entity": true, "owner": true, "business_date": true,
-	"occurred_at": true, "status": true, "source_sequence": true, "deleted": true,
+	"occurred_at": true, StatusColumn: true, "source_sequence": true, "deleted": true,
+	"grain": true, "grain_value": true, "row_count": true,
 }
 
 // claim records a measure or dimension column name. A reserved name or a second claim is a problem.
 func (c *factChecks) claim(field, name string) {
-	switch {
-	case reservedFactColumns[name]:
-		c.bad(field, fmt.Sprintf("facts column %q is reserved for the fact table", name))
-	case c.names[name]:
-		c.bad(field, fmt.Sprintf("facts column %q is declared more than once", name))
+	if problem := factColumnProblem(name, c.names); problem != "" {
+		c.bad(field, problem)
 	}
 	c.names[name] = true
+}
+
+// factColumnProblem says why a measure or dimension column cannot be added beside the columns in seen,
+// or returns "". A status column has its own setting, so the message names it.
+func factColumnProblem(name string, seen map[string]bool) string {
+	switch {
+	case name == StatusColumn:
+		return fmt.Sprintf("facts column %q is reserved for the fact table; set status_field to the record's status field instead of declaring it", name)
+	case reservedFactColumns[name]:
+		return fmt.Sprintf("facts column %q is reserved for the fact table; rename the measure with name, or leave the field out", name)
+	case seen[name]:
+		return fmt.Sprintf("facts column %q is declared more than once", name)
+	}
+	return ""
+}
+
+// CheckColumns reports the first measure or dimension column the fact tables cannot hold: a reserved
+// name or a name declared twice. Fact table DDL must not run for a model that fails it.
+func (f *FactModel) CheckColumns() error {
+	seen := map[string]bool{}
+	for _, c := range f.Columns() {
+		if problem := factColumnProblem(c.Name, seen); problem != "" {
+			return errors.New(problem)
+		}
+		seen[c.Name] = true
+	}
+	return nil
 }
 
 // Validate checks the fact model of dt against its record types. reg maps every record
