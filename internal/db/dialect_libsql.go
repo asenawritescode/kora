@@ -275,10 +275,11 @@ func (d *LibSQLDialect) CreateIndex(tableName, fieldName string, unique bool) st
 	}
 	// Include table name for global uniqueness — SQLite requires index names
 	// to be unique across the entire database, not just per-table.
-	indexName := fmt.Sprintf("idx_%s_%s", tableName, fieldName)
+	kind := PlainIndex
 	if unique {
-		indexName = fmt.Sprintf("uq_%s_%s", tableName, fieldName)
+		kind = UniqueIndex
 	}
+	indexName := GeneratedIndex{Kind: kind, Table: tableName, Field: fieldName}.Name(IdentifierLimit{})
 	return fmt.Sprintf("CREATE %sINDEX IF NOT EXISTS %s ON %s (%s)",
 		uq, d.QuoteIdent(indexName), d.QuoteIdent(tableName), d.QuoteIdent(fieldName))
 }
@@ -290,7 +291,7 @@ func (d *LibSQLDialect) CreateSearchIndex(tableName, fieldName string) string {
 }
 
 func (d *LibSQLDialect) SearchIndexName(tableName, fieldName string) string {
-	return fmt.Sprintf("sidx_%s_%s", tableName, fieldName)
+	return GeneratedIndex{Kind: SearchIndex, Table: tableName, Field: fieldName}.Name(IdentifierLimit{})
 }
 
 func (d *LibSQLDialect) DropIndex(tableName, indexName string) string {

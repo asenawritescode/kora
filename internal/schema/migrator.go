@@ -135,6 +135,7 @@ func ComputeDiff(doctypes []*doctype.DocType, getDocType func(string) *doctype.D
 		RenameColumns: make(map[string][]ColumnRename),
 		RelaxColumns:  make(map[string][]ColumnRelax),
 	}
+	limit := db.LimitOf(dialect)
 
 	for _, dt := range doctypes {
 		tableName := dt.RawTableName()
@@ -181,38 +182,32 @@ func ComputeDiff(doctypes []*doctype.DocType, getDocType func(string) *doctype.D
 					continue
 				}
 
-				expectedIdxName := fmt.Sprintf("idx_%s_%s", tableName, field.Fieldname)
-				searchIndexName := ""
-				if searchDialect, ok := dialect.(db.SearchIndexDialect); ok {
-					searchIndexName = searchDialect.SearchIndexName(tableName, field.Fieldname)
-				}
-				expectedUqName := fmt.Sprintf("uq_%s_%s", tableName, field.Fieldname)
+				expectedIdx := db.GeneratedIndex{Kind: db.PlainIndex, Table: tableName, Field: field.Fieldname}
+				searchIdx := db.GeneratedIndex{Kind: db.SearchIndex, Table: tableName, Field: field.Fieldname}
+				_, searchable := dialect.(db.SearchIndexDialect)
+				expectedUq := db.GeneratedIndex{Kind: db.UniqueIndex, Table: tableName, Field: field.Fieldname}
 				oldIdxName := fmt.Sprintf("idx_%s", field.Fieldname)
 				oldUqName := fmt.Sprintf("uq_%s", field.Fieldname)
 				hasNewStyle := false
 				hasSearchStyle := false
 				var oldStyleName string
 				for _, idxName := range col.IndexNames {
-					if idxName == expectedIdxName || idxName == expectedUqName || (searchIndexName != "" && idxName == searchIndexName) {
+					if expectedIdx.Matches(idxName, limit) || expectedUq.Matches(idxName, limit) || (searchable && searchIdx.Matches(idxName, limit)) {
 						hasNewStyle = true
 					}
-					if searchIndexName != "" && idxName == searchIndexName {
+					if searchable && searchIdx.Matches(idxName, limit) {
 						hasSearchStyle = true
 					}
 					if idxName == oldIdxName || idxName == oldUqName {
 						oldStyleName = idxName
 					}
 				}
-				if searchIndexName != "" {
+				if searchable {
 					if !hasSearchStyle {
 						diff.NewIndexes[tableName] = append(diff.NewIndexes[tableName], IndexAdd{Table: tableName, Columns: []string{field.Fieldname}, Search: true})
 					}
 					if field.Unique {
-						hasUniqueStyle := false
-						for _, idxName := range col.UniqueIndexNames {
-							hasUniqueStyle = hasUniqueStyle || idxName == expectedUqName
-						}
-						if !hasUniqueStyle {
+						if _, hasUniqueStyle := expectedUq.Find(col.UniqueIndexNames, limit); !hasUniqueStyle {
 							diff.NewIndexes[tableName] = append(diff.NewIndexes[tableName], IndexAdd{Table: tableName, Columns: []string{field.Fieldname}, Unique: true})
 						}
 					}
@@ -232,24 +227,17 @@ func ComputeDiff(doctypes []*doctype.DocType, getDocType func(string) *doctype.D
 				if !exists {
 					continue
 				}
-				expectedIdxName := fmt.Sprintf("idx_%s_%s", tableName, field.Fieldname)
-				searchIndexName := ""
-				if searchDialect, ok := dialect.(db.SearchIndexDialect); ok {
-					searchIndexName = searchDialect.SearchIndexName(tableName, field.Fieldname)
+				_, searchable := dialect.(db.SearchIndexDialect)
+				_, hasExpectedIndex := db.GeneratedIndex{Kind: db.PlainIndex, Table: tableName, Field: field.Fieldname}.Find(col.IndexNames, limit)
+				if !hasExpectedIndex && searchable {
+					_, hasExpectedIndex = db.GeneratedIndex{Kind: db.SearchIndex, Table: tableName, Field: field.Fieldname}.Find(col.IndexNames, limit)
 				}
-				expectedUqName := fmt.Sprintf("uq_%s_%s", tableName, field.Fieldname)
-				hasExpectedIndex, hasExpectedUnique := false, false
-				for _, indexName := range col.IndexNames {
-					hasExpectedIndex = hasExpectedIndex || indexName == expectedIdxName || (searchIndexName != "" && indexName == searchIndexName)
-				}
-				for _, indexName := range col.UniqueIndexNames {
-					hasExpectedUnique = hasExpectedUnique || indexName == expectedUqName
-				}
-				if hasExpectedUnique && field.SearchIndex && !hasExpectedIndex && searchIndexName == "" {
+				uqName, hasExpectedUnique := db.GeneratedIndex{Kind: db.UniqueIndex, Table: tableName, Field: field.Fieldname}.Find(col.UniqueIndexNames, limit)
+				if hasExpectedUnique && field.SearchIndex && !hasExpectedIndex && !searchable {
 					diff.NewIndexes[tableName] = append(diff.NewIndexes[tableName], IndexAdd{Table: tableName, Columns: []string{field.Fieldname}})
 				}
 				if hasExpectedUnique {
-					diff.DropIndexes = append(diff.DropIndexes, IndexDrop{Table: tableName, Name: expectedUqName})
+					diff.DropIndexes = append(diff.DropIndexes, IndexDrop{Table: tableName, Name: uqName})
 				}
 			}
 		}
@@ -817,7 +805,7 @@ func (d *Diff) addMissingUniqueIndexes(tableName string, dt *doctype.DocType, li
 // relaxes columns whose field is no longer required.
 func (d *Diff) addChildColumns(childTableName string, childDT *doctype.DocType, existingTable *TableInfo, dialect db.SchemaDialect) {
 	d.addRelaxedColumns(childTableName, childDT.DataFields(), existingTable, dialect)
-	d.syncChildUniqueIndexes(childTableName, childDT, existingTable)
+	d.syncChildUniqueIndexes(childTableName, childDT, existingTable, db.LimitOf(dialect))
 	for _, cf := range childDT.DataFields() {
 		if cf.Fieldtype == "Table" {
 			continue
@@ -843,7 +831,7 @@ func (d *Diff) addChildColumns(childTableName string, childDT *doctype.DocType, 
 // addChildTable creates a child table with the unique indexes of its child type.
 func (d *Diff) addChildTable(table string, childDT *doctype.DocType) {
 	d.NewTables = append(d.NewTables, table)
-	d.syncChildUniqueIndexes(table, childDT, nil)
+	d.syncChildUniqueIndexes(table, childDT, nil, db.IdentifierLimit{}) // a new table has no index to find
 }
 
 // syncChildUniqueIndexes enforces the child type's unique fields on one child
@@ -851,21 +839,21 @@ func (d *Diff) addChildTable(table string, childDT *doctype.DocType) {
 // unique across every record of that parent type, not only within one record;
 // another table field using the same child type has its own table and index.
 // The index of a field that is no longer unique is dropped. live is nil for a
-// table created in this pass.
-func (d *Diff) syncChildUniqueIndexes(table string, childDT *doctype.DocType, live *TableInfo) {
+// table created in this pass; limit is the dialect's, to find a live index.
+func (d *Diff) syncChildUniqueIndexes(table string, childDT *doctype.DocType, live *TableInfo, limit db.IdentifierLimit) {
 	for _, f := range childDT.DataFields() {
 		if f.Fieldtype == "Table" || !f.IsDataField() {
 			continue
 		}
-		expected := fmt.Sprintf("uq_%s_%s", table, f.Fieldname)
 		var uniqueNames []string
 		if live != nil && live.Columns[f.Fieldname] != nil {
 			uniqueNames = live.Columns[f.Fieldname].UniqueIndexNames
 		}
+		expected, found := db.GeneratedIndex{Kind: db.UniqueIndex, Table: table, Field: f.Fieldname}.Find(uniqueNames, limit)
 		switch {
 		case f.Unique && len(uniqueNames) == 0:
 			d.NewIndexes[table] = append(d.NewIndexes[table], IndexAdd{Table: table, Columns: []string{f.Fieldname}, Unique: true})
-		case !f.Unique && slices.Contains(uniqueNames, expected):
+		case !f.Unique && found:
 			d.DropIndexes = append(d.DropIndexes, IndexDrop{Table: table, Name: expected})
 		}
 	}

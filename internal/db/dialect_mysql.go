@@ -257,12 +257,18 @@ func (d *MySQLDialect) CreateIndex(tableName, fieldName string, unique bool) str
 	}
 	// Include table name for consistency with LibSQL and to avoid
 	// confusion when multiple tables have identically-named fields.
-	indexName := fmt.Sprintf("idx_%s_%s", tableName, fieldName)
+	kind := PlainIndex
 	if unique {
-		indexName = fmt.Sprintf("uq_%s_%s", tableName, fieldName)
+		kind = UniqueIndex
 	}
+	indexName := GeneratedIndex{Kind: kind, Table: tableName, Field: fieldName}.Name(d.IdentifierLimit())
 	return fmt.Sprintf("CREATE %sINDEX %s ON %s (%s)",
 		uq, d.QuoteIdent(indexName), d.QuoteIdent(tableName), d.QuoteIdent(fieldName))
+}
+
+// IdentifierLimit is MySQL's 64-character limit on index names.
+func (d *MySQLDialect) IdentifierLimit() IdentifierLimit {
+	return IdentifierLimit{Max: 64, Characters: true}
 }
 
 func (d *MySQLDialect) DropIndex(tableName, indexName string) string {
@@ -353,7 +359,7 @@ func (d *MySQLDialect) ParseError(err error, dt *doctype.DocType) *doctype.Valid
 	}
 	switch mysqlErr.Number {
 	case 1062: // Duplicate entry
-		fieldName := parseMySQLKeyField(mysqlErr.Message, dt)
+		fieldName := parseMySQLKeyField(mysqlErr.Message, dt, d.IdentifierLimit())
 		if fieldName != "" {
 			label := fieldName
 			if f := dt.GetField(fieldName); f != nil {
@@ -626,7 +632,7 @@ func (d *MySQLDialect) SystemTableSQL() []string {
 // parseMySQLKeyField returns the field a duplicate-entry message names. MySQL 8
 // reports the key as "<table>.uq_<table>_<field>", older servers as
 // "uq_<table>_<field>" or "uq_<field>".
-func parseMySQLKeyField(msg string, dt *doctype.DocType) string {
+func parseMySQLKeyField(msg string, dt *doctype.DocType, limit IdentifierLimit) string {
 	idx := strings.Index(msg, "key '")
 	if idx < 0 {
 		return ""
@@ -636,11 +642,11 @@ func parseMySQLKeyField(msg string, dt *doctype.DocType) string {
 	if end < 0 {
 		return ""
 	}
-	key := msg[idx : idx+end]
+	key, table := msg[idx:idx+end], ""
 	if dot := strings.LastIndexByte(key, '.'); dot >= 0 {
-		key = key[dot+1:]
+		key, table = key[dot+1:], key[:dot]
 	}
-	if field := uniqueIndexName(key).fieldOf(dt); field != "" {
+	if field := uniqueIndexName(key).fieldOf(dt, table, limit); field != "" {
 		return field
 	}
 	return strings.TrimPrefix(key, "uq_")

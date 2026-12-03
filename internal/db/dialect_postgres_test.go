@@ -673,7 +673,7 @@ func TestPostgresUniqueIndexFieldOfChildTable(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.constraint.fieldOf(line); got != tt.want {
+			if got := tt.constraint.fieldOf(line, "", IdentifierLimit{Max: 63}); got != tt.want {
 				t.Fatalf("fieldOf(%q) = %q, want %q", tt.constraint, got, tt.want)
 			}
 		})
