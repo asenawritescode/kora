@@ -1687,10 +1687,9 @@ func (h *Handler) HandleMethod(c *gin.Context) {
 		Provider:   provider,
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(rec.TimeoutMs)*time.Millisecond)
-	defer cancel()
-
-	result, err := executeWithLibraries(ctx, h.ScriptRunner, store, execReq)
+	// The runner applies execReq.Timeout (within its ceiling) and names the
+	// limit when it is reached; a second deadline here would hide that.
+	result, err := executeWithLibraries(c.Request.Context(), h.ScriptRunner, store, execReq)
 	durationMs := 0
 	if result != nil {
 		durationMs = int(result.Duration.Milliseconds())
