@@ -134,6 +134,7 @@ func BootstrapSystemTables(ctx context.Context, database *sql.DB, dialect db.Dia
 			`CREATE INDEX IF NOT EXISTS idx_outbox_source_sequence ON _kora_outbox (site, source_sequence)`,
 			`CREATE INDEX IF NOT EXISTS idx_outbox_status_created_at ON _kora_outbox (status, created_at)`,
 			`CREATE INDEX IF NOT EXISTS idx_outbox_created_at ON _kora_outbox (created_at, id)`,
+			`CREATE INDEX IF NOT EXISTS idx_outbox_sequence ON _kora_outbox (source_sequence)`,
 		}
 	case *db.PostgresDialect:
 		outboxSequenceMigration = []string{
@@ -141,6 +142,7 @@ func BootstrapSystemTables(ctx context.Context, database *sql.DB, dialect db.Dia
 			`CREATE INDEX IF NOT EXISTS idx_outbox_source_sequence ON "_kora_outbox" ("site", "source_sequence")`,
 			`CREATE INDEX IF NOT EXISTS idx_outbox_status_created_at ON "_kora_outbox" ("status", "created_at")`,
 			`CREATE INDEX IF NOT EXISTS idx_outbox_created_at ON "_kora_outbox" ("created_at", "id")`,
+			`CREATE INDEX IF NOT EXISTS idx_outbox_sequence ON "_kora_outbox" ("source_sequence")`,
 		}
 	default:
 		outboxSequenceMigration = []string{
@@ -149,6 +151,8 @@ func BootstrapSystemTables(ctx context.Context, database *sql.DB, dialect db.Dia
 			`CREATE INDEX idx_outbox_status_created_at ON _kora_outbox (status, created_at)`,
 			// Orders the local dispatch selection without a sort (#962).
 			`CREATE INDEX idx_outbox_created_at ON _kora_outbox (created_at, id)`,
+			// Finds events committed after a consumer's dispatch position was checked (#963).
+			`CREATE INDEX idx_outbox_sequence ON _kora_outbox (source_sequence)`,
 		}
 	}
 	for _, ddl := range outboxSequenceMigration {

@@ -3,6 +3,7 @@ package outbox
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -47,10 +48,7 @@ func TestDispatcherRecordsPlainWorkerFailure(t *testing.T) {
 			}
 			dispatcher := NewDispatcher(database, kdb.Resolve("mysql"))
 			dispatcher.Register("workflow-record-triggers", func(context.Context, contract.EventEnvelope) error { return plainConsumerError{} })
-			mock.ExpectQuery(`SELECT o.id FROM _kora_outbox o`).
-				WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(event.ID))
-			mock.ExpectQuery(`SELECT payload, source_sequence FROM _kora_outbox WHERE id = \?`).
-				WillReturnRows(sqlmock.NewRows([]string{"payload", "source_sequence"}).AddRow(string(payload), int64(3)))
+			expectDispatchSelection(mock, []driver.Value{"workflow-record-triggers", "workflow-record-triggers", 1}, []dueEvent{{event.ID, string(payload), 3}}, 1)
 			mock.ExpectQuery(`SELECT COUNT\(\*\) FROM _kora_outbox_receipt`).
 				WithArgs("workflow-record-triggers", event.ID).
 				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
@@ -60,6 +58,8 @@ func TestDispatcherRecordsPlainWorkerFailure(t *testing.T) {
 				insert.WillReturnError(tc.recordErr)
 			} else {
 				insert.WillReturnResult(sqlmock.NewResult(1, 1))
+				// The failed event holds the consumer's position.
+				expectDispatchAdvance(mock, "workflow-record-triggers", event.ID)
 			}
 			processed, err := dispatcher.Run(context.Background(), 1)
 			if processed != 0 || (err != nil) != tc.wantErr {

@@ -1776,11 +1776,7 @@
    "cognitive": 16
   },
   "internal/outbox::(*Dispatcher).Run": {
-   "cognitive": 50,
-   "cyclomatic": 24
-  },
-  "internal/outbox::(*Dispatcher).consumerQuery": {
-   "cognitive": 33,
+   "cognitive": 19,
    "cyclomatic": 16
   },
   "internal/outbox::(*Dispatcher).matchesWorkerEvent": {
@@ -1794,16 +1790,8 @@
    "cognitive": 30,
    "cyclomatic": 20
   },
-  "internal/outbox::InspectOpenWork": {
-   "cognitive": 34,
-   "cyclomatic": 28,
-   "statements": 68
-  },
   "internal/outbox::PublishDue": {
    "statements": 72
-  },
-  "internal/outbox::Run": {
-   "statements": 46
   },
   "internal/outbox::nextSourceSequence": {
    "cyclomatic": 16

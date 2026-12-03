@@ -900,28 +900,57 @@ func InspectOpenWork(ctx context.Context, database *sql.DB, dialect db.QueryDial
 	if limit == 0 || limit > 20 {
 		limit = 20
 	}
-	rows, err := database.QueryContext(ctx, db.Rebind(dialect, `SELECT id,payload FROM _kora_outbox WHERE site=? AND status IN ('pending','publishing','failed','blocked') ORDER BY created_at,id LIMIT 257`), string(tenant))
+	// Ids are selected first and payloads loaded by key, so neither query sorts
+	// rows that carry their payload.
+	scan := moduleEventScan{database: database, dialect: dialect, module: module, limit: limit}
+	count, examples, err := scan.count(ctx, `SELECT id FROM _kora_outbox WHERE site=? AND status IN ('pending','publishing','failed','blocked') ORDER BY created_at,id LIMIT 257`, string(tenant))
 	if err != nil {
 		return nil, fmt.Errorf("inspect pending outbox events: %w", err)
 	}
+	blockers := make([]contract.ModuleBlocker, 0, 2)
+	if count > 0 {
+		blockers = append(blockers, contract.ModuleBlocker{Code: "event_delivery_open", Count: boundedBlockerCount(count), Examples: examples})
+	}
+	failureCount, failureExamples, err := scan.count(ctx, `SELECT f.event_id FROM _kora_outbox_delivery_failure f JOIN _kora_outbox o ON o.id=f.event_id AND o.site=f.site WHERE f.site=? AND f.quarantined=? ORDER BY f.updated_at,f.event_id LIMIT 257`, string(tenant), true)
+	if err != nil {
+		return nil, fmt.Errorf("inspect quarantined outbox deliveries: %w", err)
+	}
+	if failureCount > 0 {
+		blockers = append(blockers, contract.ModuleBlocker{Code: "event_delivery_quarantined", Count: boundedBlockerCount(failureCount), Examples: failureExamples})
+	}
+	return blockers, nil
+}
+
+// moduleEventScan counts one module's events among outbox event ids.
+type moduleEventScan struct {
+	database *sql.DB
+	dialect  db.QueryDialect
+	module   contract.ModuleID
+	limit    uint16
+}
+
+// count counts the module's events among at most 256 ids the query selects
+// and returns up to limit of them as examples, in query order.
+func (m moduleEventScan) count(ctx context.Context, query string, args ...any) (uint64, []string, error) {
+	database, dialect, module, limit := m.database, m.dialect, m.module, m.limit
+	ids, err := queryIDs(ctx, database, db.Rebind(dialect, query), args, 257)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(ids) > 256 {
+		return 0, nil, fmt.Errorf("outbox inspection exceeds bounded limit")
+	}
 	var count uint64
 	examples := make([]string, 0, limit)
-	seen := 0
-	for rows.Next() {
-		seen++
-		if seen > 256 {
-			_ = rows.Close()
-			return nil, fmt.Errorf("outbox inspection exceeds bounded limit")
-		}
-		var id, payload string
-		if err := rows.Scan(&id, &payload); err != nil {
-			_ = rows.Close()
-			return nil, err
+	load := db.Rebind(dialect, `SELECT payload FROM _kora_outbox WHERE id = ?`)
+	for _, id := range ids {
+		var payload string
+		if err := database.QueryRowContext(ctx, load, id).Scan(&payload); err != nil {
+			return 0, nil, fmt.Errorf("load outbox event %s: %w", id, err)
 		}
 		var event contract.EventEnvelope
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("decode pending outbox event: %w", err)
+			return 0, nil, fmt.Errorf("decode outbox event %s: %w", id, err)
 		}
 		if event.Source != string(module) {
 			continue
@@ -931,59 +960,7 @@ func InspectOpenWork(ctx context.Context, database *sql.DB, dialect db.QueryDial
 			examples = append(examples, id)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	blockers := make([]contract.ModuleBlocker, 0, 2)
-	if count > 0 {
-		blockers = append(blockers, contract.ModuleBlocker{Code: "event_delivery_open", Count: boundedBlockerCount(count), Examples: examples})
-	}
-	failures, err := database.QueryContext(ctx, db.Rebind(dialect, `SELECT f.event_id,o.payload FROM _kora_outbox_delivery_failure f JOIN _kora_outbox o ON o.id=f.event_id AND o.site=f.site WHERE f.site=? AND f.quarantined=? ORDER BY f.updated_at,f.event_id LIMIT 257`), string(tenant), true)
-	if err != nil {
-		return nil, fmt.Errorf("inspect quarantined outbox deliveries: %w", err)
-	}
-	var failureCount uint64
-	failureExamples := make([]string, 0, limit)
-	seen = 0
-	for failures.Next() {
-		seen++
-		if seen > 256 {
-			_ = failures.Close()
-			return nil, fmt.Errorf("outbox delivery inspection exceeds bounded limit")
-		}
-		var id, payload string
-		if err := failures.Scan(&id, &payload); err != nil {
-			_ = failures.Close()
-			return nil, err
-		}
-		var event contract.EventEnvelope
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			_ = failures.Close()
-			return nil, fmt.Errorf("decode quarantined outbox event: %w", err)
-		}
-		if event.Source != string(module) {
-			continue
-		}
-		failureCount++
-		if len(failureExamples) < int(limit) {
-			failureExamples = append(failureExamples, id)
-		}
-	}
-	if err := failures.Err(); err != nil {
-		_ = failures.Close()
-		return nil, err
-	}
-	if err := failures.Close(); err != nil {
-		return nil, err
-	}
-	if failureCount > 0 {
-		blockers = append(blockers, contract.ModuleBlocker{Code: "event_delivery_quarantined", Count: boundedBlockerCount(failureCount), Examples: failureExamples})
-	}
-	return blockers, nil
+	return count, examples, nil
 }
 
 func boundedBlockerCount(count uint64) uint32 {
@@ -1162,72 +1139,140 @@ func (d *Dispatcher) Run(ctx context.Context, limit int) (int, error) {
 		return 0, err
 	}
 	limit = bounded
-	query, queryArgs, ok := d.consumerQuery(limit)
-	if !ok {
-		return 0, nil
-	}
-
-	batch, err := d.selectBatch(ctx, query, queryArgs, limit)
+	plan, err := d.admittedPlan(ctx, limit)
 	if err != nil {
 		return 0, err
 	}
-
+	if len(plan.consumers) == 0 {
+		return 0, nil
+	}
+	selected, batch, err := d.selectBatch(ctx, d.consumerQuery(plan), plan.args(), limit)
+	if err != nil {
+		return 0, err
+	}
+	// holds maps a consumer to the first batch index it did not settle.
+	holds := map[string]int{}
 	processed := 0
-	for _, item := range batch {
-		id, event := item.id, item.event
-
-		allOK := true
-		for name, worker := range d.Workers {
-			if !d.matchesWorkerEvent(name, event.Type) {
-				continue
-			}
-			if err := d.deliverPlain(ctx, name, worker, id, event); err != nil {
-				allOK = false
-				if errors.Is(err, errFailureNotRecorded) {
-					return processed, err
-				}
+	for index, item := range batch {
+		unsettled, deliverErr := d.deliverEvent(ctx, item)
+		for _, name := range unsettled {
+			if _, held := holds[name]; !held {
+				holds[name] = index
 			}
 		}
-		for name, worker := range d.TransactionalWorkers {
-			if allowed, filtered := d.TransactionalTypes[name]; filtered {
-				if _, matches := allowed[event.Type]; !matches {
-					continue
-				}
-			}
-			release, err := d.acquireWork(ctx)
-			if err != nil {
-				allOK = false
-				continue
-			}
-			if schemas, typed := d.TransactionalSchemas[name]; typed {
-				want, accepted := schemas[event.Type]
-				got, schemaErr := contract.BusinessEventPayloadSchema(event.Data)
-				if !accepted || schemaErr != nil || got != want {
-					err = fmt.Errorf("outbox: event %q payload schema is not accepted by consumer %q", event.Type, name)
-				} else {
-					err = d.runTransactional(ctx, name, id, event, worker)
-				}
-			} else {
-				err = d.runTransactional(ctx, name, id, event, worker)
-			}
-			release()
-			if err != nil {
-				allOK = false
-				if recordErr := d.recordDeliveryFailure(ctx, name, id, event.Site, err); recordErr != nil {
-					return processed, errors.Join(err, recordErr)
-				}
-			}
+		if deliverErr != nil {
+			return processed, deliverErr
 		}
-
-		if allOK {
+		if len(unsettled) == 0 {
 			processed++
 		}
+	}
+	release, err := d.acquireWork(ctx)
+	if err != nil {
+		return processed, fmt.Errorf("outbox: admit dispatch position update: %w", err)
+	}
+	defer release()
+	if err := d.advance(ctx, plan, selected, len(batch), holds); err != nil {
+		return processed, fmt.Errorf("%w: %w", ErrDispatchSelection, err)
 	}
 	return processed, nil
 }
 
-// ErrDispatchSelection marks a failure to select or load the events of a
-// dispatch pass. Its message names no record contents, so callers may log it.
+// admittedPlan plans a pass under a work permit.
+func (d *Dispatcher) admittedPlan(ctx context.Context, limit int) (passPlan, error) {
+	release, err := d.acquireWork(ctx)
+	if err != nil {
+		return passPlan{}, fmt.Errorf("outbox: admit local dispatch selection: %w", err)
+	}
+	defer release()
+	plan, err := d.planPass(ctx, limit)
+	if err != nil {
+		return plan, fmt.Errorf("%w: %w", ErrDispatchSelection, err)
+	}
+	return plan, nil
+}
+
+// deliverEvent runs every consumer the event is for. It returns the consumers
+// that did not settle the event, and an error that stops the pass.
+func (d *Dispatcher) deliverEvent(ctx context.Context, item pendingEvent) ([]string, error) {
+	unsettled, err := d.deliverPlainWorkers(ctx, item)
+	if err != nil {
+		return unsettled, err
+	}
+	for name, worker := range d.TransactionalWorkers {
+		if allowed, filtered := d.TransactionalTypes[name]; filtered {
+			if _, matches := allowed[item.event.Type]; !matches {
+				continue
+			}
+		}
+		failed, err := d.deliverTransactional(ctx, name, worker, item)
+		if failed {
+			unsettled = append(unsettled, name)
+		}
+		if err != nil {
+			return unsettled, err
+		}
+	}
+	return unsettled, nil
+}
+
+// deliverPlainWorkers runs the plain consumers the event is for and returns
+// those that did not settle it.
+func (d *Dispatcher) deliverPlainWorkers(ctx context.Context, item pendingEvent) ([]string, error) {
+	var unsettled []string
+	for name, worker := range d.Workers {
+		if !d.matchesWorkerEvent(name, item.event.Type) {
+			continue
+		}
+		if err := d.deliverPlain(ctx, name, worker, item.id, item.event); err != nil {
+			unsettled = append(unsettled, name)
+			if errors.Is(err, errFailureNotRecorded) {
+				return unsettled, err
+			}
+		}
+	}
+	return unsettled, nil
+}
+
+// deliverTransactional runs one transactional consumer on an event and records
+// a failed effect. It reports whether the event stays unsettled for the
+// consumer; an error means a failure could not be recorded.
+func (d *Dispatcher) deliverTransactional(ctx context.Context, name string, worker TransactionalWorker, item pendingEvent) (bool, error) {
+	release, admitErr := d.acquireWork(ctx)
+	if admitErr == nil {
+		err := d.acceptsPayload(name, item.event)
+		if err == nil {
+			err = d.runTransactional(ctx, name, item.id, item.event, worker)
+		}
+		release()
+		if err == nil {
+			return false, nil
+		}
+		if recordErr := d.recordDeliveryFailure(ctx, name, item.id, item.event.Site, err); recordErr != nil {
+			return true, errors.Join(err, recordErr)
+		}
+	}
+	// A failed effect is recorded; a busy work lane is retried next pass.
+	return true, nil
+}
+
+// acceptsPayload rejects an event whose payload schema a typed consumer does not accept.
+func (d *Dispatcher) acceptsPayload(name string, event contract.EventEnvelope) error {
+	schemas, typed := d.TransactionalSchemas[name]
+	if !typed {
+		return nil
+	}
+	want, accepted := schemas[event.Type]
+	got, schemaErr := contract.BusinessEventPayloadSchema(event.Data)
+	if !accepted || schemaErr != nil || got != want {
+		return fmt.Errorf("outbox: event %q payload schema is not accepted by consumer %q", event.Type, name)
+	}
+	return nil
+}
+
+// ErrDispatchSelection marks a failure to plan, select or load the events of
+// a dispatch pass, or to save its position. Its message names no record
+// contents, so callers may log it.
 var ErrDispatchSelection = errors.New("outbox: dispatch selection failed")
 
 // pendingEvent is one selected event of a dispatch pass.
@@ -1239,15 +1284,15 @@ type pendingEvent struct {
 // selectBatch selects the ids of the oldest events still due for a consumer,
 // then loads their payloads by primary key in that order until the batch
 // payload budget is spent. Every error wraps ErrDispatchSelection.
-func (d *Dispatcher) selectBatch(ctx context.Context, query string, args []any, limit int) ([]pendingEvent, error) {
+func (d *Dispatcher) selectBatch(ctx context.Context, query string, args []any, limit int) ([]string, []pendingEvent, error) {
 	release, err := d.acquireWork(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("outbox: admit local dispatch selection: %w", err)
+		return nil, nil, fmt.Errorf("outbox: admit local dispatch selection: %w", err)
 	}
 	defer release()
 	ids, err := queryIDs(ctx, d.DB, db.Rebind(d.Dialect, query), args, limit)
 	if err != nil {
-		return nil, fmt.Errorf("%w: select due events: %w", ErrDispatchSelection, err)
+		return nil, nil, fmt.Errorf("%w: select due events: %w", ErrDispatchSelection, err)
 	}
 	load := db.Rebind(d.Dialect, `SELECT payload, source_sequence FROM _kora_outbox WHERE id = ?`)
 	batch := make([]pendingEvent, 0, len(ids))
@@ -1256,10 +1301,10 @@ func (d *Dispatcher) selectBatch(ctx context.Context, query string, args []any, 
 		var payload string
 		var sourceSequence int64
 		if err := d.DB.QueryRowContext(ctx, load, id).Scan(&payload, &sourceSequence); err != nil {
-			return nil, fmt.Errorf("%w: load event %s: %w", ErrDispatchSelection, id, err)
+			return nil, nil, fmt.Errorf("%w: load event %s: %w", ErrDispatchSelection, id, err)
 		}
 		if len(payload) > MaxEventPayloadBytes {
-			return nil, fmt.Errorf("%w: event %s exceeds the %d-byte dispatch payload limit", ErrDispatchSelection, id, MaxEventPayloadBytes)
+			return nil, nil, fmt.Errorf("%w: event %s exceeds the %d-byte dispatch payload limit", ErrDispatchSelection, id, MaxEventPayloadBytes)
 		}
 		if batchBytes+len(payload) > MaxDispatchBatchBytes && len(batch) > 0 {
 			// The row remains unreceipted and will be selected on the next pass.
@@ -1267,15 +1312,15 @@ func (d *Dispatcher) selectBatch(ctx context.Context, query string, args []any, 
 		}
 		var event contract.EventEnvelope
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			return nil, fmt.Errorf("%w: decode event %s: %w", ErrDispatchSelection, id, err)
+			return nil, nil, fmt.Errorf("%w: decode event %s: %w", ErrDispatchSelection, id, err)
 		}
 		if err := applyStoredSourceSequence(&event, sourceSequence); err != nil {
-			return nil, fmt.Errorf("%w: restore source sequence for event %s: %w", ErrDispatchSelection, id, err)
+			return nil, nil, fmt.Errorf("%w: restore source sequence for event %s: %w", ErrDispatchSelection, id, err)
 		}
 		batch = append(batch, pendingEvent{id: id, event: event})
 		batchBytes += len(payload)
 	}
-	return batch, nil
+	return ids, batch, nil
 }
 
 // queryIDs runs a query that selects one id column and returns at most limit ids.
@@ -1399,7 +1444,12 @@ func (d *Dispatcher) ReplayQuarantined(ctx context.Context, site, consumer, even
 	if err := authorize(ctx, site, consumer, eventID); err != nil {
 		return fmt.Errorf("outbox: replay denied: %w", err)
 	}
-	result, err := d.DB.ExecContext(ctx, db.Rebind(d.Dialect, `DELETE FROM _kora_outbox_delivery_failure WHERE site=? AND consumer_name=? AND event_id=? AND quarantined=?`), site, consumer, eventID, true)
+	tx, err := d.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+	result, err := tx.ExecContext(ctx, db.Rebind(d.Dialect, `DELETE FROM _kora_outbox_delivery_failure WHERE site=? AND consumer_name=? AND event_id=? AND quarantined=?`), site, consumer, eventID, true)
 	if err != nil {
 		return err
 	}
@@ -1410,7 +1460,12 @@ func (d *Dispatcher) ReplayQuarantined(ctx context.Context, site, consumer, even
 	if n != 1 {
 		return fmt.Errorf("outbox: quarantined delivery not found")
 	}
-	return nil
+	// The consumer's position may have passed the event while it was
+	// quarantined; lower it so the next pass delivers the event again.
+	if err := d.movePosition(ctx, tx, consumer, eventID, "<"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *Dispatcher) acquireWork(ctx context.Context) (func(), error) {
@@ -1460,77 +1515,74 @@ func (d *Dispatcher) matchesWorkerEvent(name, eventType string) bool {
 	return true
 }
 
-func (d *Dispatcher) consumerQuery(limit int) (string, []any, bool) {
-	clauses := make([]string, 0, len(d.Workers)+len(d.TransactionalWorkers))
-	args := make([]any, 0, len(d.Workers)+len(d.TransactionalWorkers)+1)
-	workerNames := make([]string, 0, len(d.Workers))
+// dueClause returns the condition under which an event row o is due for the
+// named consumer: one of its event types, no receipt and not quarantined. It
+// reports false for a consumer filtered to no event types.
+func (d *Dispatcher) dueClause(name string) (string, []any, bool) {
+	var filter string
+	var args []any
+	types, filtered := d.WorkerTypes[name]
+	if _, transactional := d.TransactionalWorkers[name]; transactional {
+		types, filtered = d.TransactionalTypes[name]
+	}
+	if patterns, patterned := d.WorkerPatterns[name]; patterned {
+		likes := make([]string, 0, len(patterns))
+		for _, pattern := range patterns {
+			likes = append(likes, `o.event_type LIKE ? ESCAPE '!'`)
+			args = append(args, pattern)
+		}
+		filter = `(` + strings.Join(likes, ` OR `) + `) AND `
+	} else if filtered {
+		eventTypes := make([]string, 0, len(types))
+		for eventType := range types {
+			eventTypes = append(eventTypes, eventType)
+		}
+		if len(eventTypes) == 0 {
+			return "", nil, false
+		}
+		sort.Strings(eventTypes)
+		for _, eventType := range eventTypes {
+			args = append(args, eventType)
+		}
+		filter = ` (o.event_type IN (?` + strings.Repeat(",?", len(eventTypes)-1) + `)) AND `
+	}
+	// PostgreSQL turns NOT EXISTS into an anti-join that reads every receipt of
+	// the consumer; OFFSET 0 keeps it a primary-key probe per examined row.
+	probe := ""
+	if d.driver() == "postgres" {
+		probe = " OFFSET 0"
+	}
+	clause := filter + `NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id` + probe + `) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE` + probe + `)`
+	return clause, append(args, name, name), true
+}
+
+// consumerNames lists the registered consumers, plain ones first, each group sorted.
+func (d *Dispatcher) consumerNames() []string {
+	plain := make([]string, 0, len(d.Workers))
 	for name := range d.Workers {
-		workerNames = append(workerNames, name)
+		plain = append(plain, name)
 	}
-	sort.Strings(workerNames)
-	for _, name := range workerNames {
-		if patterns, patterned := d.WorkerPatterns[name]; patterned {
-			patternClauses := make([]string, 0, len(patterns))
-			for _, pattern := range patterns {
-				patternClauses = append(patternClauses, `o.event_type LIKE ? ESCAPE '!'`)
-				args = append(args, pattern)
-			}
-			clauses = append(clauses, `(`+strings.Join(patternClauses, ` OR `)+`) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		} else if filter, filtered := d.WorkerTypes[name]; filtered {
-			eventTypes := make([]string, 0, len(filter))
-			for eventType := range filter {
-				eventTypes = append(eventTypes, eventType)
-			}
-			sort.Strings(eventTypes)
-			if len(eventTypes) == 0 {
-				continue
-			}
-			placeholders := make([]string, len(eventTypes))
-			for i, eventType := range eventTypes {
-				placeholders[i] = "?"
-				args = append(args, eventType)
-			}
-			clauses = append(clauses, ` (o.event_type IN (`+strings.Join(placeholders, ",")+`)) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		} else {
-			clauses = append(clauses, `NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		}
-		args = append(args, name, name)
-	}
-	transactionalNames := make([]string, 0, len(d.TransactionalWorkers))
+	transactional := make([]string, 0, len(d.TransactionalWorkers))
 	for name := range d.TransactionalWorkers {
-		transactionalNames = append(transactionalNames, name)
+		transactional = append(transactional, name)
 	}
-	sort.Strings(transactionalNames)
-	for _, name := range transactionalNames {
-		filter, filtered := d.TransactionalTypes[name]
-		if filtered {
-			eventTypes := make([]string, 0, len(filter))
-			for eventType := range filter {
-				eventTypes = append(eventTypes, eventType)
-			}
-			sort.Strings(eventTypes)
-			if len(eventTypes) == 0 {
-				continue
-			}
-			placeholders := make([]string, len(eventTypes))
-			for i, eventType := range eventTypes {
-				placeholders[i] = "?"
-				args = append(args, eventType)
-			}
-			clauses = append(clauses, ` (o.event_type IN (`+strings.Join(placeholders, ",")+`)) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		} else {
-			clauses = append(clauses, `NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		}
-		args = append(args, name, name)
+	sort.Strings(plain)
+	sort.Strings(transactional)
+	return append(plain, transactional...)
+}
+
+// consumerQuery selects the ids of the oldest events due for any consumer at
+// or after its position, examining at most dispatchWindow rows from the
+// lowest position in idx_outbox_created_at order. It never sorts payloads.
+func (d *Dispatcher) consumerQuery(plan passPlan) string {
+	clauses := make([]string, 0, len(plan.consumers))
+	for _, c := range plan.consumers {
+		clauses = append(clauses, c.clause+` AND (o.created_at > ? OR (o.created_at = ? AND o.id >= ?))`)
 	}
-	if len(clauses) == 0 {
-		return "", nil, false
-	}
-	args = append(args, limit)
-	// The selection reads ids only, in the order of idx_outbox_created_at, so
-	// the database never sorts rows that carry their payload.
-	query := `SELECT o.id FROM _kora_outbox o WHERE (` + strings.Join(clauses, ` OR `) + `) ORDER BY o.created_at,o.id LIMIT ?`
-	return query, args, true
+	// The window reads idx_outbox_created_at only; each of its rows is then
+	// joined by primary key for its event type.
+	return `SELECT o.id FROM (SELECT x.id, x.created_at FROM ` + d.outboxScan("x", "idx_outbox_created_at") + ` WHERE ` + windowFrom + ` ORDER BY x.created_at, x.id LIMIT ` +
+		strconv.Itoa(dispatchWindow) + `) w JOIN _kora_outbox o ON o.id = w.id WHERE (` + strings.Join(clauses, ` OR `) + `) ORDER BY w.created_at, w.id LIMIT ?`
 }
 
 func (d *Dispatcher) runTransactional(ctx context.Context, name, eventID string, event contract.EventEnvelope, worker TransactionalWorker) error {

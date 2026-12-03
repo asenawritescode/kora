@@ -41,10 +41,13 @@ func TestDispatchPassRetriesFailedSelection(t *testing.T) {
 			dispatcher := outbox.NewDispatcher(database, kdb.Resolve("mysql"))
 			dispatcher.Register("engine-webhooks-v1", func(context.Context, contract.EventEnvelope) error { return nil })
 			for range tc.failures {
-				mock.ExpectQuery(`SELECT o.id FROM _kora_outbox o`).WillReturnError(sortErr)
+				mock.ExpectQuery(`SELECT COALESCE\(MAX\(last_sequence\), 0\) FROM _kora_tenant_event_sequence`).WillReturnError(sortErr)
 			}
 			if !tc.wantErr {
-				mock.ExpectQuery(`SELECT o.id FROM _kora_outbox o`).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+				mock.ExpectQuery(`SELECT COALESCE\(MAX\(last_sequence\), 0\) FROM _kora_tenant_event_sequence`).WillReturnRows(sqlmock.NewRows([]string{"s"}).AddRow(0))
+				mock.ExpectQuery(`FROM _kora_outbox_dispatch_position`).WillReturnRows(sqlmock.NewRows([]string{"consumer_name", "created_at", "event_id", "checked_sequence"}))
+				mock.ExpectExec(`INSERT IGNORE INTO _kora_outbox_dispatch_position`).WillReturnResult(sqlmock.NewResult(0, 0))
+				mock.ExpectQuery(`FROM _kora_outbox_dispatch_position`).WillReturnRows(sqlmock.NewRows([]string{"consumer_name", "created_at", "event_id", "checked_sequence"}))
 			}
 			var logs bytes.Buffer
 			previous := slog.Default()

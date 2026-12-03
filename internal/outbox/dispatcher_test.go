@@ -38,18 +38,41 @@ type dueEvent struct {
 	sequence    int64
 }
 
-// expectDispatchSelection expects the id selection of a dispatch pass and then
-// one primary-key payload load per loaded event, in order.
+// dispatchStart is the position every mocked consumer starts the pass at.
+const dispatchStart = "2026-01-01 00:00:00.000000"
+
+// expectDispatchSelection expects the planning queries of a pass for one
+// consumer with a stored position, the id selection and one primary-key
+// payload load per loaded event, in order. args are the consumer's due clause
+// arguments followed by the batch limit.
 func expectDispatchSelection(mock sqlmock.Sqlmock, args []driver.Value, selected []dueEvent, loaded int) {
+	consumer := args[len(args)-2]
+	mock.ExpectQuery(`SELECT COALESCE\(MAX\(last_sequence\), 0\) FROM _kora_tenant_event_sequence`).WillReturnRows(sqlmock.NewRows([]string{"s"}).AddRow(0))
+	mock.ExpectQuery(`SELECT consumer_name, created_at, event_id, checked_sequence FROM _kora_outbox_dispatch_position WHERE consumer_name IN`).WithArgs(consumer).
+		WillReturnRows(sqlmock.NewRows([]string{"consumer_name", "created_at", "event_id", "checked_sequence"}).AddRow(consumer, dispatchStart, "EVT-START", 0))
+	mock.ExpectQuery(`SELECT created_at, event_id FROM _kora_outbox_dispatch_position`).WithArgs(consumer).
+		WillReturnRows(sqlmock.NewRows([]string{"created_at", "event_id"}).AddRow(dispatchStart, "EVT-START"))
+	mock.ExpectQuery(`ORDER BY x.created_at DESC, x.id DESC LIMIT 1`).WithArgs(dispatchStart, dispatchStart, "EVT-START").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("EVT-END"))
 	ids := sqlmock.NewRows([]string{"id"})
 	for _, event := range selected {
 		ids.AddRow(event.id)
 	}
-	mock.ExpectQuery(`SELECT o.id FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).WithArgs(args...).WillReturnRows(ids)
+	full := append([]driver.Value{dispatchStart, dispatchStart, "EVT-START"}, args[:len(args)-1]...)
+	full = append(full, dispatchStart, dispatchStart, "EVT-START", args[len(args)-1])
+	mock.ExpectQuery(`SELECT o.id FROM \(SELECT x.id, x.created_at FROM _kora_outbox x FORCE INDEX \(idx_outbox_created_at\) WHERE .* LIMIT 10000\) w JOIN _kora_outbox o ON o.id = w.id WHERE .*ORDER BY w.created_at, w.id LIMIT \?`).WithArgs(full...).WillReturnRows(ids)
 	for _, event := range selected[:loaded] {
 		mock.ExpectQuery(`SELECT payload, source_sequence FROM _kora_outbox WHERE id = \?`).WithArgs(event.id).
 			WillReturnRows(sqlmock.NewRows([]string{"payload", "source_sequence"}).AddRow(event.payload, event.sequence))
 	}
+}
+
+// expectDispatchAdvance expects a completed pass to move the consumer's
+// position to target and record the checked sequence.
+func expectDispatchAdvance(mock sqlmock.Sqlmock, consumer, target string) {
+	mock.ExpectExec(`UPDATE _kora_outbox_dispatch_position SET created_at = .* o.id > _kora_outbox_dispatch_position.event_id`).
+		WithArgs(target, target, consumer, target).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE _kora_outbox_dispatch_position SET checked_sequence = \?`).WithArgs(0, consumer, 0).WillReturnResult(sqlmock.NewResult(0, 0))
 }
 
 func TestInspectOpenWorkReportsOnlyOwnedUnpublishedEvents(t *testing.T) {
@@ -60,10 +83,17 @@ func TestInspectOpenWorkReportsOnlyOwnedUnpublishedEvents(t *testing.T) {
 	defer database.Close()
 	owned, _ := json.Marshal(contract.EventEnvelope{ID: "evt-owned", Type: "invoice.issued", Version: 1, Source: "billing.ar", Site: "tenant-a"})
 	other, _ := json.Marshal(contract.EventEnvelope{ID: "evt-other", Type: "order.created", Version: 1, Source: "sales.orders", Site: "tenant-a"})
-	mock.ExpectQuery(`SELECT id,payload FROM _kora_outbox WHERE site=\? AND status IN \('pending','publishing','failed','blocked'\) ORDER BY created_at,id LIMIT 257`).
-		WithArgs("tenant-a").WillReturnRows(sqlmock.NewRows([]string{"id", "payload"}).AddRow("evt-owned", string(owned)).AddRow("evt-other", string(other)))
-	mock.ExpectQuery(`SELECT f.event_id,o.payload FROM _kora_outbox_delivery_failure f JOIN _kora_outbox o ON o.id=f.event_id AND o.site=f.site WHERE f.site=\? AND f.quarantined=\? ORDER BY f.updated_at,f.event_id LIMIT 257`).
-		WithArgs("tenant-a", true).WillReturnRows(sqlmock.NewRows([]string{"event_id", "payload"}).AddRow("evt-quarantined", string(owned)).AddRow("evt-other-quarantined", string(other)))
+	mock.ExpectQuery(`SELECT id FROM _kora_outbox WHERE site=\? AND status IN \('pending','publishing','failed','blocked'\) ORDER BY created_at,id LIMIT 257`).
+		WithArgs("tenant-a").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("evt-owned").AddRow("evt-other"))
+	expectPayload := func(id string, payload []byte) {
+		mock.ExpectQuery(`SELECT payload FROM _kora_outbox WHERE id = \?`).WithArgs(id).WillReturnRows(sqlmock.NewRows([]string{"payload"}).AddRow(string(payload)))
+	}
+	expectPayload("evt-owned", owned)
+	expectPayload("evt-other", other)
+	mock.ExpectQuery(`SELECT f.event_id FROM _kora_outbox_delivery_failure f JOIN _kora_outbox o ON o.id=f.event_id AND o.site=f.site WHERE f.site=\? AND f.quarantined=\? ORDER BY f.updated_at,f.event_id LIMIT 257`).
+		WithArgs("tenant-a", true).WillReturnRows(sqlmock.NewRows([]string{"event_id"}).AddRow("evt-quarantined").AddRow("evt-other-quarantined"))
+	expectPayload("evt-quarantined", owned)
+	expectPayload("evt-other-quarantined", other)
 	blockers, err := InspectOpenWork(context.Background(), database, kdb.Resolve("mysql"), "tenant-a", "billing.ar", 10)
 	if err != nil {
 		t.Fatal(err)
@@ -110,14 +140,15 @@ func TestDispatcherReleasesDBCursorAndAdmissionBeforeExternalHandler(t *testing.
 	mock.ExpectExec(`INSERT INTO _kora_outbox_receipt`).
 		WithArgs("external", event.ID, event.Site, int64(17), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	expectDispatchAdvance(mock, "external", event.ID) // a full batch stops at its last event
 	if processed, err := dispatcher.Run(context.Background(), 1); err != nil || processed != 1 {
 		t.Fatalf("dispatcher Run = (%d, %v), want one processed event", processed, err)
 	}
 	if active := admission.active.Load(); active != 0 {
 		t.Fatalf("active permits after dispatch = %d, want zero", active)
 	}
-	if calls := admission.calls.Load(); calls != 3 {
-		t.Fatalf("admission calls = %d, want select, receipt lookup and receipt write", calls)
+	if calls := admission.calls.Load(); calls != 5 {
+		t.Fatalf("admission calls = %d, want plan, select, receipt lookup, receipt write and position update", calls)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal("unmet SQL expectations:", err)
@@ -157,6 +188,8 @@ func TestDispatcherCapsAggregateBufferedPayloadBytes(t *testing.T) {
 			WithArgs("external", events[i].ID, events[i].Site, nil, sqlmock.AnyArg()).
 			WillReturnResult(sqlmock.NewResult(1, 1))
 	}
+	// The unloaded fourth event holds the position.
+	expectDispatchAdvance(mock, "external", events[3].ID)
 	processed, err := dispatcher.Run(context.Background(), 10)
 	if err != nil {
 		t.Fatal("dispatch bounded batch:", err)
@@ -236,9 +269,9 @@ func TestDispatcherPatternConsumerFiltersAtQueryAndDispatch(t *testing.T) {
 	if err := dispatcher.RegisterForPatterns("webhooks", []string{"kora.%.after!_insert", "kora.%.after!_save"}, func(context.Context, contract.EventEnvelope) error { return nil }); err != nil {
 		t.Fatal("register pattern consumer:", err)
 	}
-	query, args, ok := dispatcher.consumerQuery(25)
-	if !ok || !strings.Contains(query, "o.event_type LIKE ? ESCAPE '!'") || !reflect.DeepEqual(args, []any{"kora.%.after!_insert", "kora.%.after!_save", "webhooks", "webhooks", 25}) {
-		t.Fatalf("consumer query = (%q, %#v, %t)", query, args, ok)
+	clause, args, ok := dispatcher.dueClause("webhooks")
+	if !ok || !strings.Contains(clause, "o.event_type LIKE ? ESCAPE '!'") || !reflect.DeepEqual(args, []any{"kora.%.after!_insert", "kora.%.after!_save", "webhooks", "webhooks"}) {
+		t.Fatalf("due clause = (%q, %#v, %t)", clause, args, ok)
 	}
 	if !dispatcher.matchesWorkerEvent("webhooks", "kora.invoice.after_insert") || dispatcher.matchesWorkerEvent("webhooks", "command.completed") {
 		t.Fatal("pattern consumer matched the wrong event family")
@@ -325,6 +358,7 @@ func TestDispatcherTransactionalWorkerCommitsReceiptWithEffect(t *testing.T) {
 	mock.ExpectExec(`INSERT IGNORE INTO _kora_outbox_receipt`).WithArgs("notifications", event.ID, event.Site, int64(17), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec(`INSERT INTO local_effect`).WithArgs(event.ID).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
+	expectDispatchAdvance(mock, "notifications", event.ID)
 	if processed, err := dispatcher.Run(context.Background(), 1); err != nil || processed != 1 {
 		t.Fatalf("first Run = (%d, %v)", processed, err)
 	}
@@ -332,6 +366,7 @@ func TestDispatcherTransactionalWorkerCommitsReceiptWithEffect(t *testing.T) {
 	// The committed receipt removes the event from local dispatch selection;
 	// the publication status is still owned by Publisher.
 	expectDispatchSelection(mock, []driver.Value{"notifications", "notifications", 1}, nil, 0)
+	expectDispatchAdvance(mock, "notifications", "EVT-END")
 	if processed, err := dispatcher.Run(context.Background(), 1); err != nil || processed != 0 {
 		t.Fatalf("duplicate Run = (%d, %v)", processed, err)
 	}
@@ -371,8 +406,10 @@ func TestDispatcherDuplicateDeliveryAcrossRestart(t *testing.T) {
 	mock.ExpectExec(`INSERT INTO _kora_outbox_receipt`).
 		WithArgs("analytics", event.ID, event.Site, nil, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	expectDispatchAdvance(mock, "analytics", "EVT-END")
 	// Restarted dispatcher excludes the event by its durable receipt.
 	expectDispatchSelection(mock, []driver.Value{"analytics", "analytics", 10}, nil, 0)
+	expectDispatchAdvance(mock, "analytics", "EVT-END")
 
 	var effects int32
 	run := func() int {
@@ -421,6 +458,7 @@ func TestDispatcherFilteredTransactionalWorkerSkipsIrrelevantReceipt(t *testing.
 		t.Fatal(err)
 	}
 	expectDispatchSelection(mock, []driver.Value{"invoice.paid", "workflow-signals", "workflow-signals", 1}, nil, 0)
+	expectDispatchAdvance(mock, "workflow-signals", "EVT-END")
 	if processed, err := dispatcher.Run(context.Background(), 1); err != nil || processed != 0 {
 		t.Fatalf("Run = (%d, %v), want no event selected for irrelevant consumer", processed, err)
 	}
