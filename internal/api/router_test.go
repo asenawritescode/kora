@@ -541,10 +541,10 @@ func TestHandlePublicList_AllowlistedFieldsAndServerFilters(t *testing.T) {
 	})
 	handler.Storage = fakePublicStorage{}
 
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM `tabPublicPost` WHERE status = \\?").
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM `tabPublicPost` WHERE `status` = \\?").
 		WithArgs("published").
 		WillReturnRows(sqlmock.NewRows([]string{"count(*)"}).AddRow(1))
-	mock.ExpectQuery("SELECT .+ FROM `tabPublicPost` WHERE status = \\? ORDER BY `modified` DESC LIMIT \\? OFFSET \\?").
+	mock.ExpectQuery("SELECT .+ FROM `tabPublicPost` WHERE `status` = \\? ORDER BY `modified` DESC LIMIT \\? OFFSET \\?").
 		WithArgs("published", 50, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"title", "status", "hero_image", "internal_notes", "name", "owner", "creation", "modified", "modified_by", "doc_status"}).
 			AddRow("Published", "published", "2026/09/hero.png", "secret", "PUB-0001", "owner", nil, nil, nil, 0))
@@ -707,7 +707,7 @@ func TestHandleGetAllowsOnlyCurrentAssignee(t *testing.T) {
 	registry.Register(&doctype.DocType{Name: "Task", Fields: []doctype.Field{{Fieldname: "title", Fieldtype: "Data"}, {Fieldname: "assigned_to", Fieldtype: "User"}}})
 	registry.Permissions.SetPermission(&doctype.Permission{Doctype: "Task", Role: "Assignee", Read: true, IfAssigned: []string{"assigned_to"}})
 	handler := NewHandler(registry, &orm.TxManager{DB: database, Registry: registry, Dialect: db.Resolve("mysql")})
-	mock.ExpectQuery("SELECT title, assigned_to, name, owner, creation, modified, modified_by, doc_status, revision FROM .* WHERE name = \\? AND \\(`assigned_to` = \\?\\)").
+	mock.ExpectQuery("SELECT `title`, `assigned_to`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM .* WHERE name = \\? AND \\(`assigned_to` = \\?\\)").
 		WithArgs("TASK-1", "alice").WillReturnRows(sqlmock.NewRows([]string{"title", "assigned_to", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).AddRow("Call", "alice", "TASK-1", "creator", nil, nil, nil, 0, 1))
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)

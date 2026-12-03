@@ -32,7 +32,7 @@ func TestAuthorizationStoreReadsLiveMembershipSubjectAndStarter(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
-	docQuery := "SELECT amount, name, owner, creation, modified, modified_by, doc_status, revision FROM `tabInvoice` WHERE name = ?"
+	docQuery := "SELECT `amount`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM `tabInvoice` WHERE name = ?"
 	mock.ExpectQuery(regexp.QuoteMeta(docQuery)).WithArgs("INV-1").WillReturnRows(sqlmock.NewRows([]string{"amount", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).AddRow("8.5", "INV-1", "user-a", time.Now(), time.Now(), "user-a", 0, 4))
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT `owner` FROM `tabInvoice` WHERE `name` = ?")).WithArgs("INV-1").WillReturnRows(sqlmock.NewRows([]string{"owner"}).AddRow("user-a"))
 	mock.ExpectCommit()

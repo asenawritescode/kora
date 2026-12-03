@@ -41,7 +41,8 @@ func ParseFilters(raw string) (*FilterSet, error) {
 
 // ToSQL converts the filter set to a SQL WHERE clause and arguments.
 // Returns the WHERE clause string (without "WHERE") and the argument slice.
-func (fs *FilterSet) ToSQL() (string, []any, error) {
+// quote is the dialect's identifier quoting, applied to every field name.
+func (fs *FilterSet) ToSQL(quote func(string) string) (string, []any, error) {
 	if len(fs.Filters) == 0 {
 		return "1=1", nil, nil
 	}
@@ -62,7 +63,7 @@ func (fs *FilterSet) ToSQL() (string, []any, error) {
 
 		value := f[2]
 
-		clause, clauseArgs, err := buildClause(field, op, value)
+		clause, clauseArgs, err := buildClause(quote(field), op, value)
 		if err != nil {
 			return "", nil, err
 		}

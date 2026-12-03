@@ -48,7 +48,7 @@ func TestTenantWorkflowConditionScopeReadsOnlyItsSubjectAndProjectsVisibleFields
 	if _, readErr := provider.readSubject(context.Background(), workflow.NewSubjectRead(instance.Subject), dt, "INV-2", contract.BusinessScope{}); readErr == nil {
 		t.Fatal("workflow read a record other than its subject")
 	}
-	query := "SELECT title, secret, amount, password, name, owner, creation, modified, modified_by, doc_status, revision FROM `tabInvoice` WHERE name = ?"
+	query := "SELECT `title`, `secret`, `amount`, `password`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM `tabInvoice` WHERE name = ?"
 	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs("INV-1").WillReturnRows(sqlmock.NewRows([]string{
 		"title", "secret", "amount", "password", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision",
 	}).AddRow("Office chairs", "classified", "42.5", "secret-hash", "INV-1", "user-1", time.Now(), time.Now(), "user-1", 0, 7))
@@ -86,7 +86,7 @@ func TestTenantWorkflowConditionScopeRejectsStaleSubjectRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal("construct condition scope:", err)
 	}
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT amount, name, owner, creation, modified, modified_by, doc_status, revision FROM `tabInvoice` WHERE name = ?")).WithArgs("INV-1").WillReturnRows(sqlmock.NewRows([]string{"amount", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).AddRow("2", "INV-1", "user-1", time.Now(), time.Now(), "user-1", 0, 8))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT `amount`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM `tabInvoice` WHERE name = ?")).WithArgs("INV-1").WillReturnRows(sqlmock.NewRows([]string{"amount", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).AddRow("2", "INV-1", "user-1", time.Now(), time.Now(), "user-1", 0, 8))
 	exec, err := policy.NewVerifiedExecutionWithGrants("tenant-a", contract.ActorContext{PrincipalID: "workflow-service", PrincipalType: contract.PrincipalService,
 		Site: runtime.Name, AuthenticatedAt: time.Now().UTC()}, []policy.Grant{{Resource: "Invoice", Operation: "read"}})
 	if err != nil {

@@ -456,7 +456,7 @@ func generateCreateTableForDoctypes(tableName string, doctypes []*doctype.DocTyp
 			} else if def != "" {
 				nullable = fmt.Sprintf(" DEFAULT '%s'", escapeSQL(def))
 			}
-			cols = append(cols, fmt.Sprintf("%s %s%s", f.Fieldname, dbType, nullable))
+			cols = append(cols, fmt.Sprintf("%s %s%s", dialect.QuoteIdent(f.Fieldname), dbType, nullable))
 		}
 	}
 
@@ -483,7 +483,7 @@ func generateAddColumn(tableName string, col ColumnAdd, dialect db.Dialect) stri
 			nullable = fmt.Sprintf(" NOT NULL DEFAULT '%s'", escapeSQL(col.Default))
 		}
 	}
-	return fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s%s", dialect.QuoteIdent(tableName), col.Name, col.Type, nullable)
+	return fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s%s", dialect.QuoteIdent(tableName), dialect.QuoteIdent(col.Name), col.Type, nullable)
 }
 
 // storedDefault is the default the database enforces for a field. An
@@ -595,7 +595,7 @@ func AnalyzeImpact(database *sql.DB, oldDT, newDT *doctype.DocType, reg *doctype
 	// Count existing rows.
 	var rowCount int
 	tableName := oldDT.RawTableName()
-	query := "SELECT COUNT(*) FROM `" + tableName + "`"
+	query := "SELECT COUNT(*) FROM " + dialect.QuoteIdent(tableName)
 	_ = database.QueryRow(query).Scan(&rowCount)
 
 	// Build field maps.

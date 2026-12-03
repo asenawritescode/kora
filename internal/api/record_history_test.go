@@ -32,7 +32,7 @@ func TestHandleRecordHistoryRequiresReadableRecordAndReturnsRedactedActivity(t *
 	handler.Registry.Register(handler.Registry.Get("TestDoc"))
 
 	stamp := time.Date(2026, time.October, 28, 10, 30, 0, 0, time.UTC)
-	mock.ExpectQuery("SELECT title, private_note, credential, name, owner, creation, modified, modified_by, doc_status, revision FROM `tabTestDoc` WHERE name = \\?").
+	mock.ExpectQuery("SELECT `title`, `private_note`, `credential`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM `tabTestDoc` WHERE name = \\?").
 		WithArgs("REC-1").
 		WillReturnRows(mock.NewRows([]string{"title", "private_note", "credential", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).
 			AddRow("Example", "private-current", "password-current", "REC-1", "admin", stamp, stamp, "admin", 0, 1))
@@ -79,7 +79,7 @@ func TestHandleRecordHistoryDoesNotQueryAuditWhenRecordIsOutsideReadScope(t *tes
 	}
 	ctx.Set("policy_execution", execution)
 
-	mock.ExpectQuery("SELECT title, name, owner, creation, modified, modified_by, doc_status, revision FROM `tabTestDoc` WHERE name = \\? AND owner = \\?").
+	mock.ExpectQuery("SELECT `title`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM `tabTestDoc` WHERE name = \\? AND owner = \\?").
 		WithArgs("REC-1", "reader").
 		WillReturnRows(mock.NewRows([]string{"title", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}))
 

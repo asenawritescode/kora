@@ -26,7 +26,7 @@ func TestEntityOwnedReadsIncludeVerifiedEntityPredicate(t *testing.T) {
 	}
 	defer database.Close()
 	created := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT legal_entity_id, amount, name, owner, creation, modified, modified_by, doc_status, revision FROM `tabInvoice` WHERE name = ? AND (`legal_entity_id` = ?)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT `legal_entity_id`, `amount`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM `tabInvoice` WHERE name = ? AND (`legal_entity_id` = ?)")).
 		WithArgs("INV-1", "entity-a").
 		WillReturnRows(sqlmock.NewRows([]string{"legal_entity_id", "amount", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).AddRow("entity-a", 12.0, "INV-1", "alice", created, created, "alice", 0, 1))
 	scope := contract.BusinessScope{TenantID: "tenant-a", Kind: contract.ScopeKindLegalEntity, LegalEntityID: "entity-a"}

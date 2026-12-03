@@ -3,6 +3,8 @@ package orm
 import (
 	"reflect"
 	"testing"
+
+	"github.com/asenawritescode/kora/internal/db"
 )
 
 func TestFilterSetToSQL_ViewOperatorAliases(t *testing.T) {
@@ -29,7 +31,7 @@ func TestFilterSetToSQL_ViewOperatorAliases(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fs := &FilterSet{Filters: []Filter{tt.filter}}
-			gotSQL, gotArgs, err := fs.ToSQL()
+			gotSQL, gotArgs, err := fs.ToSQL(func(name string) string { return name })
 			if err != nil {
 				t.Fatalf("ToSQL: %v", err)
 			}
@@ -46,14 +48,14 @@ func TestFilterSetToSQL_ViewOperatorAliases(t *testing.T) {
 func TestFilterSetToSQL_CombinesViewOperatorAliases(t *testing.T) {
 	fs := &FilterSet{Filters: []Filter{
 		{"is_active", "equals", true},
-		{"category", "not_in", []any{"Toiletries", "Household"}},
+		{"group", "not_in", []any{"Toiletries", "Household"}},
 	}}
 
-	gotSQL, gotArgs, err := fs.ToSQL()
+	gotSQL, gotArgs, err := fs.ToSQL(db.Resolve("mysql").QuoteIdent)
 	if err != nil {
 		t.Fatalf("ToSQL: %v", err)
 	}
-	wantSQL := "is_active = ? AND category NOT IN (?, ?)"
+	wantSQL := "`is_active` = ? AND `group` NOT IN (?, ?)"
 	if gotSQL != wantSQL {
 		t.Fatalf("SQL: got %q, want %q", gotSQL, wantSQL)
 	}

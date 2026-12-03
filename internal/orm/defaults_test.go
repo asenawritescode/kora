@@ -50,10 +50,10 @@ func TestInsertInTx_AppliesDefaultsBeforeComputedFields(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `tabSale__items`")).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE `tabSale__items` SET line_total = ?, modified = ? WHERE name = ?")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `tabSale__items` SET `line_total` = ?, modified = ? WHERE name = ?")).
 		WithArgs("140", sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE `tabSale` SET subtotal = ?, total_amount = ? WHERE name = ?")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `tabSale` SET `subtotal` = ?, `total_amount` = ? WHERE name = ?")).
 		WithArgs("140", "140", "SALE-TEST").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -100,7 +100,7 @@ func TestPopulateLinkedFieldsResolvesDocumentTitle(t *testing.T) {
 	}
 	reg.Register(order)
 
-	mock.ExpectQuery(`SELECT price FROM .* WHERE name = \? OR code = \? LIMIT 1`).
+	mock.ExpectQuery("SELECT `price` FROM .* WHERE name = \\? OR `code` = \\? LIMIT 1").
 		WithArgs("CAKE-001", "CAKE-001").
 		WillReturnRows(sqlmock.NewRows([]string{"price"}).AddRow(125.5))
 
