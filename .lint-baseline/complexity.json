@@ -1775,10 +1775,6 @@
   "internal/orm::validateOrderBy": {
    "cognitive": 16
   },
-  "internal/outbox::(*Dispatcher).Run": {
-   "cognitive": 50,
-   "cyclomatic": 24
-  },
   "internal/outbox::(*Dispatcher).consumerQuery": {
    "cognitive": 33,
    "cyclomatic": 16
@@ -1801,9 +1797,6 @@
   },
   "internal/outbox::PublishDue": {
    "statements": 72
-  },
-  "internal/outbox::Run": {
-   "statements": 46
   },
   "internal/outbox::nextSourceSequence": {
    "cyclomatic": 16
