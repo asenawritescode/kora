@@ -796,7 +796,7 @@ func TestParseMySQLKeyField(t *testing.T) {
 	}}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := parseMySQLKeyField(tc.msg, product); got != tc.want {
+			if got := parseMySQLKeyField(tc.msg, product, IdentifierLimit{Max: 64, Characters: true}); got != tc.want {
 				t.Fatalf("parseMySQLKeyField(%q) = %q, want %q", tc.msg, got, tc.want)
 			}
 		})

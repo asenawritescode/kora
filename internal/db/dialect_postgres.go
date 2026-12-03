@@ -263,10 +263,11 @@ func (d *PostgresDialect) CreateIndex(tableName, fieldName string, unique bool) 
 	if unique {
 		uq = "UNIQUE "
 	}
-	indexName := fmt.Sprintf("idx_%s_%s", tableName, fieldName)
+	kind := PlainIndex
 	if unique {
-		indexName = fmt.Sprintf("uq_%s_%s", tableName, fieldName)
+		kind = UniqueIndex
 	}
+	indexName := GeneratedIndex{Kind: kind, Table: tableName, Field: fieldName}.Name(d.IdentifierLimit())
 	return fmt.Sprintf("CREATE %sINDEX IF NOT EXISTS %s ON %s (%s)",
 		uq, d.QuoteIdent(indexName), d.QuoteIdent(tableName), d.QuoteIdent(fieldName))
 }
@@ -281,7 +282,12 @@ func (d *PostgresDialect) CreateSearchIndex(tableName, fieldName string) string 
 }
 
 func (d *PostgresDialect) SearchIndexName(tableName, fieldName string) string {
-	return fmt.Sprintf("sidx_%s_%s", tableName, fieldName)
+	return GeneratedIndex{Kind: SearchIndex, Table: tableName, Field: fieldName}.Name(d.IdentifierLimit())
+}
+
+// IdentifierLimit is PostgreSQL's 63-byte limit on identifiers (NAMEDATALEN-1).
+func (d *PostgresDialect) IdentifierLimit() IdentifierLimit {
+	return IdentifierLimit{Max: 63}
 }
 
 func (d *PostgresDialect) DropIndex(tableName, indexName string) string {
@@ -371,7 +377,7 @@ func (d *PostgresDialect) ParseError(err error, dt *doctype.DocType) *doctype.Va
 	}
 	switch pqErr.Code {
 	case "23505": // unique_violation
-		fieldName := uniqueIndexName(pqErr.Constraint).fieldOf(dt)
+		fieldName := uniqueIndexName(pqErr.Constraint).fieldOf(dt, pqErr.Table, d.IdentifierLimit())
 		if fieldName == "" {
 			fieldName = pqErr.Column
 		}
@@ -420,11 +426,20 @@ func (c uniqueIndexName) field(table string) string {
 	return strings.TrimPrefix(string(c), prefix)
 }
 
-// fieldOf returns the field of dt the index was built for. The index of a
-// child type's field is on a child table, tab<Parent>__<tablefield>, so when
-// the name is not for dt's own table it is matched by the longest field name
-// it ends with.
-func (c uniqueIndexName) fieldOf(dt *doctype.DocType) string {
+// fieldOf returns the field of dt the index was built for. table is the
+// table the database reports, empty when it reports none; a name shortened to
+// the limit is only recognised by rebuilding it from the table. The index of
+// a child type's field is on a child table, tab<Parent>__<tablefield>, so
+// when the name is not for dt's own table it is matched by the longest field
+// name it ends with.
+func (c uniqueIndexName) fieldOf(dt *doctype.DocType, table string, limit IdentifierLimit) string {
+	for _, t := range []string{table, dt.RawTableName()} {
+		for _, f := range dt.DataFields() {
+			if t != "" && (GeneratedIndex{Kind: UniqueIndex, Table: t, Field: f.Fieldname}).Matches(string(c), limit) {
+				return f.Fieldname
+			}
+		}
+	}
 	own := c.field(dt.RawTableName())
 	if (own != "" && dt.GetField(own) != nil) || !strings.HasPrefix(string(c), "uq_") {
 		return own
