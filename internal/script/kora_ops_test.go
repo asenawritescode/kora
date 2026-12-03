@@ -255,3 +255,23 @@ func TestIsEmptyReadError(t *testing.T) {
 		})
 	}
 }
+
+// contextRecordingProvider records the execution context it is bound to.
+type contextRecordingProvider struct {
+	KoraProvider
+	bound context.Context
+}
+
+func (p *contextRecordingProvider) WithContext(ctx context.Context) KoraProvider {
+	return &contextRecordingProvider{KoraProvider: p.KoraProvider, bound: ctx}
+}
+
+func TestKoraOpsBindProviderToExecutionContext(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "execution")
+	ops := newKoraOps(ctx, ExecuteRequest{Provider: &contextRecordingProvider{}})
+	bound, ok := ops.docs.(*contextRecordingProvider)
+	if !ok || bound.bound == nil || bound.bound.Value(key{}) != "execution" {
+		t.Fatalf("document provider = %#v, want one bound to the execution context", ops.docs)
+	}
+}

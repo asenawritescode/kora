@@ -105,17 +105,24 @@ func TestLifecycleScopedProviderSkipsItsOwnScriptOnNestedMutation(t *testing.T) 
 	}
 	tx := &orm.TxManager{DB: database, Registry: registry, Dialect: db.Resolve("mysql"), SiteName: "tenant-a", Execution: execution, CurrentUser: actor.SubjectUserID}
 	var mutation script.MutationRequest
+	var mutationCtx context.Context
+	type executionKey struct{}
+	scriptCtx := context.WithValue(context.Background(), executionKey{}, "outer script")
 	provider := NewScriptProvider(tx, registry, "tenant-a", nil, nil)
 	provider = provider.(script.LifecycleScopedProvider).WithLifecycleHook("Task", script.EventAfterSave, "task-after-save")
-	provider = provider.(script.MutationScopedProvider).WithMutationExecutor(script.MutationExecutorFunc(func(_ context.Context, request script.MutationRequest) (json.RawMessage, error) {
-		mutation = request
+	provider = provider.(script.MutationScopedProvider).WithMutationExecutor(script.MutationExecutorFunc(func(ctx context.Context, request script.MutationRequest) (json.RawMessage, error) {
+		mutation, mutationCtx = request, ctx
 		return json.RawMessage(`{"doctype":"Task","name":"TASK-1","created":true,"document":{"name":"TASK-1"}}`), nil
 	}))
+	provider = provider.(script.ContextScopedProvider).WithContext(scriptCtx)
 	if _, err := provider.CreateDoc("Task", map[string]any{"title": "Nested"}, "caller", actor.SubjectUserID); err != nil {
 		t.Fatal("execute nested mutation through provider:", err)
 	}
 	if len(mutation.SkipHookScripts) != 1 || mutation.SkipHookScripts[0] != "task-after-save" {
 		t.Fatalf("nested mutation skip-hook list = %#v, want the currently executing script", mutation.SkipHookScripts)
+	}
+	if mutationCtx == nil || mutationCtx.Value(executionKey{}) != "outer script" {
+		t.Fatal("nested mutation did not run in the calling script's execution context")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal("unexpected provider database access:", err)

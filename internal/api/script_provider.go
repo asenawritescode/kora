@@ -35,7 +35,9 @@ type scriptProvider struct {
 	httpClient       *http.Client
 	activeHooks      []string
 	mutationExecutor script.MutationExecutor
-	externalJournal  script.ExternalEffectJournal
+	// ctx is the script execution's context (see WithContext); nil until bound.
+	ctx             context.Context
+	externalJournal script.ExternalEffectJournal
 }
 
 // maxScriptRedirects bounds how many redirect hops a script HTTP request may
@@ -345,6 +347,25 @@ func (p *scriptProvider) WithTxManager(tx *orm.TxManager) *scriptProvider {
 	return &copyProvider
 }
 
+// WithContext binds the provider to one script execution's context.
+func (p *scriptProvider) WithContext(ctx context.Context) script.KoraProvider {
+	copyProvider := *p
+	copyProvider.ctx = ctx
+	return &copyProvider
+}
+
+// context is the execution's context when bound, else the operation's.
+func (p *scriptProvider) context() context.Context {
+	switch {
+	case p.ctx != nil:
+		return p.ctx
+	case p.tx != nil && p.tx.Context != nil:
+		return p.tx.Context
+	default:
+		return context.Background()
+	}
+}
+
 func (p *scriptProvider) WithMutationExecutor(executor script.MutationExecutor) script.KoraProvider {
 	copyProvider := *p
 	copyProvider.mutationExecutor = executor
@@ -406,10 +427,7 @@ func (p *scriptProvider) executeRecordMutation(command, doctypeName, name string
 	if command == kernel.CommandRecordCreate {
 		owner = user
 	}
-	ctx := p.tx.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := p.context()
 	mutation := script.MutationRequest{
 		Command: command, Payload: rawPayload, Site: p.site, User: user, Owner: owner,
 		PrincipalID: actor.PrincipalID, PrincipalType: string(actor.PrincipalType),
@@ -511,10 +529,7 @@ func (p *scriptProvider) DoHTTP(req *script.HTTPRequest) (*script.HTTPResponse, 
 		body = strings.NewReader(req.Body)
 	}
 
-	ctx := context.Background()
-	if p.tx != nil && p.tx.Context != nil {
-		ctx = p.tx.Context
-	}
+	ctx := p.context()
 	httpReq, err := http.NewRequestWithContext(ctx, method, req.URL, body)
 	if err != nil {
 		return nil, fmt.Errorf("http: %w", err)

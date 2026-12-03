@@ -45,6 +45,13 @@ type ExternalEffectScopedProvider interface {
 	WithExternalEffectJournal(ExternalEffectJournal) KoraProvider
 }
 
+// ContextScopedProvider binds a provider to one execution's context, so the
+// records a script saves run their own scripts inside that execution: within
+// its deadline and in its tenant script slot.
+type ContextScopedProvider interface {
+	WithContext(context.Context) KoraProvider
+}
+
 // KoraProvider is the composed interface for backward compatibility.
 type KoraProvider interface {
 	DocProvider
