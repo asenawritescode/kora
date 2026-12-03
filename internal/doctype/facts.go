@@ -3,6 +3,7 @@ package doctype
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	yamlv3 "gopkg.in/yaml.v3"
@@ -29,8 +30,8 @@ type FactModel struct {
 	Generated bool `yaml:"-" json:"-"`
 }
 
-// FactMeasure is a number summed by metrics. Field is "name" on the record, or
-// "lines.name" on the child table named by FactModel.Lines.
+// FactMeasure is a number summed by metrics. Field is "name" on the record, or "table.name" on a child
+// table: the one FactModel.Lines names or any other Table field of the record (see LineFields).
 type FactMeasure struct {
 	Field string `yaml:"field" json:"field"`
 	Name  string `yaml:"name,omitempty" json:"name,omitempty"`
@@ -97,6 +98,29 @@ func (f *FactModel) TableName(dt *DocType) string {
 	return "_kora_fact_" + strings.ToLower(strings.ReplaceAll(dt.Name, " ", "_"))
 }
 
+// LineFields lists the Table fields whose rows become line fact rows: Lines first, then every other
+// Table field a measure or dimension path names, in declaration order. Line rows of every table share
+// the line fact table; a row of one table holds zero and empty values for the columns of the others.
+// Lines must be set for any of them to be read.
+func (f *FactModel) LineFields() []string {
+	if f == nil || f.Lines == "" {
+		return nil
+	}
+	fields := []string{f.Lines}
+	add := func(path string) {
+		if head, _, dotted := strings.Cut(path, "."); dotted && !slices.Contains(fields, head) {
+			fields = append(fields, head)
+		}
+	}
+	for _, m := range f.Measures {
+		add(m.Field)
+	}
+	for _, d := range f.Dimensions {
+		add(d.Field)
+	}
+	return fields
+}
+
 // LineTableName is the line-level fact table of a record type with Lines set.
 func (f *FactModel) LineTableName(dt *DocType) string {
 	return f.TableName(dt) + "_line"
@@ -121,7 +145,7 @@ func (f *FactModel) Columns() []FactColumn {
 // factChecks collects the problems found in one record type's fact model.
 type factChecks struct {
 	dt    *DocType
-	lines *DocType
+	lines map[string]*DocType // child record type of each line field that resolves
 	names map[string]bool
 	errs  []CrossFileError
 }
@@ -178,7 +202,7 @@ func (f *FactModel) Validate(dt *DocType, reg map[string]*DocType) []CrossFileEr
 	if f == nil {
 		return nil
 	}
-	c := &factChecks{dt: dt, names: map[string]bool{}}
+	c := &factChecks{dt: dt, lines: map[string]*DocType{}, names: map[string]bool{}}
 	f.checkTime(c)
 	f.checkLines(c, reg)
 	f.checkMeasures(c)
@@ -194,7 +218,7 @@ func (f *FactModel) checkCurrency(c *factChecks) {
 	}
 	for _, d := range f.Dimensions {
 		if d.ColumnName() == f.CurrencyField {
-			if fld, _ := f.column(c.dt, c.lines, factPath(d.Field)); fld != nil && fld.Fieldtype == "Link" && fld.Options == "Currency" {
+			if fld, _ := f.column(c, factPath(d.Field)); fld != nil && fld.Fieldtype == "Link" && fld.Options == "Currency" {
 				return
 			}
 			c.bad("facts.currency_field", fmt.Sprintf("facts currency_field %q must be a Link to Currency", f.CurrencyField))
@@ -213,22 +237,21 @@ func (f *FactModel) checkTime(c *factChecks) {
 }
 
 func (f *FactModel) checkLines(c *factChecks, reg map[string]*DocType) {
-	if f.Lines == "" {
-		return
-	}
-	lf := c.dt.GetField(f.Lines)
-	if lf == nil || lf.Fieldtype != "Table" {
-		c.bad("facts.lines", fmt.Sprintf("facts lines %q must be a Table field", f.Lines))
-		return
-	}
-	if c.lines = reg[lf.Options]; c.lines == nil {
-		c.bad("facts.lines", fmt.Sprintf("facts lines table %q has no record type %q", f.Lines, lf.Options))
+	for _, field := range f.LineFields() {
+		lf := c.dt.GetField(field)
+		if lf == nil || lf.Fieldtype != "Table" {
+			c.bad("facts.lines", fmt.Sprintf("facts lines %q must be a Table field", field))
+			continue
+		}
+		if c.lines[field] = reg[lf.Options]; c.lines[field] == nil {
+			c.bad("facts.lines", fmt.Sprintf("facts lines table %q has no record type %q", field, lf.Options))
+		}
 	}
 }
 
 func (f *FactModel) checkMeasures(c *factChecks) {
 	for _, m := range f.Measures {
-		fld, why := f.column(c.dt, c.lines, factPath(m.Field))
+		fld, why := f.column(c, factPath(m.Field))
 		if why != "" {
 			c.bad("facts.measures", why)
 			continue
@@ -242,7 +265,7 @@ func (f *FactModel) checkMeasures(c *factChecks) {
 
 func (f *FactModel) checkDimensions(c *factChecks) {
 	for _, d := range f.Dimensions {
-		fld, why := f.column(c.dt, c.lines, factPath(d.Field))
+		fld, why := f.column(c, factPath(d.Field))
 		if why != "" {
 			c.bad("facts.dimensions", why)
 			continue
@@ -273,21 +296,19 @@ func (f *FactModel) checkStatus(c *factChecks) {
 	}
 }
 
-// column resolves a record path or a "lines.name" path. It returns a non-empty reason
-// when the path cannot name a column at all (a child path without lines, or the wrong prefix).
-func (f *FactModel) column(dt, lines *DocType, path factPath) (*Field, string) {
+// column resolves a record path or a "table.name" path on a line field. It returns a non-empty reason
+// when the path cannot name a column at all (a child path without lines).
+func (f *FactModel) column(c *factChecks, path factPath) (*Field, string) {
 	head, leaf, dotted := strings.Cut(string(path), ".")
 	if !dotted {
-		return dt.GetField(string(path)), ""
+		return c.dt.GetField(string(path)), ""
 	}
 	if f.Lines == "" {
 		return nil, fmt.Sprintf("facts field %q is a child field, but facts has no lines", path)
 	}
-	if head != f.Lines {
-		return nil, fmt.Sprintf("facts field %q must be a field on %s or on the %s table", path, dt.Name, f.Lines)
-	}
+	lines := c.lines[head]
 	if lines == nil {
-		return nil, "" // the lines problem is already reported
+		return nil, "" // checkLines reported the table
 	}
 	return lines.GetField(leaf), ""
 }

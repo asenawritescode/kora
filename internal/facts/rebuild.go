@@ -223,8 +223,8 @@ func (r *Rebuilder) names(ctx context.Context, tx *sql.Tx, dt *doctype.DocType, 
 	return names, rows.Err()
 }
 
-// records loads the parent rows named in names and, when the model has lines, their child rows under
-// the lines field, as the consumer's payload carries them.
+// records loads the parent rows named in names and, for each line table of the model, their child rows
+// under its Table field, as the consumer's payload carries them.
 func (r *Rebuilder) records(ctx context.Context, tx *sql.Tx, dt *doctype.DocType, names []string) (map[string]map[string]any, error) {
 	marks, args := inList(names)
 	parents, err := r.selectMaps(ctx, tx, fmt.Sprintf("SELECT * FROM %s WHERE name IN (%s)", r.Dialect.QuoteIdent(dt.RawTableName()), marks), args)
@@ -235,18 +235,16 @@ func (r *Rebuilder) records(ctx context.Context, tx *sql.Tx, dt *doctype.DocType
 	for _, row := range parents {
 		out[text(row["name"])] = row
 	}
-	lines := dt.Facts.Lines
-	if lines == "" {
-		return out, nil
-	}
-	children, err := r.selectMaps(ctx, tx, fmt.Sprintf("SELECT * FROM %s WHERE parentfield = ? AND parent IN (%s)",
-		r.Dialect.QuoteIdent(dt.RawChildTableName(lines)), marks), append([]any{lines}, args...))
-	if err != nil {
-		return nil, err
-	}
-	for _, child := range children {
-		parent := out[text(child["parent"])]
-		parent[lines] = append(childRows(parent, lines), child)
+	for _, lines := range dt.Facts.LineFields() {
+		children, err := r.selectMaps(ctx, tx, fmt.Sprintf("SELECT * FROM %s WHERE parentfield = ? AND parent IN (%s)",
+			r.Dialect.QuoteIdent(dt.RawChildTableName(lines)), marks), append([]any{lines}, args...))
+		if err != nil {
+			return nil, err
+		}
+		for _, child := range children {
+			parent := out[text(child["parent"])]
+			parent[lines] = append(childRows(parent, lines), child)
+		}
 	}
 	return out, nil
 }

@@ -62,8 +62,8 @@ func Map(dt *doctype.DocType, ev Change, clock tenanttime.Clock) (Row, []Row, er
 	deleted := ev.Deleted || excluded(dt, src)
 	head := newRow(dt, ev, src, clock)
 	head.Deleted = deleted
-	head.Measures = measureValues(f.Measures, src, nil)
-	head.Dimensions = dimensionValues(f.Dimensions, src, nil)
+	head.Measures = measureValues(f.Measures, src, childLine{})
+	head.Dimensions = dimensionValues(f.Dimensions, src, childLine{})
 	if f.Lines == "" {
 		return head, nil, nil
 	}
@@ -74,29 +74,49 @@ func Map(dt *doctype.DocType, ev Change, clock tenanttime.Clock) (Row, []Row, er
 	return head, rows, nil
 }
 
-// lineRows maps the lines of the new row, then the lines of the old row that the new one dropped.
+// lineRows maps the lines of every line table of the new row, then the lines of the old row that the new
+// one dropped.
 func lineRows(dt *doctype.DocType, head Row, ev Change, src map[string]any, deleted bool) ([]Row, error) {
+	var rows []Row
+	for _, field := range dt.Facts.LineFields() {
+		tableRows, err := tableLineRows(dt, head, ev, src, childLines{field: field, deleted: deleted})
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, tableRows...)
+	}
+	return rows, nil
+}
+
+// childLines names one line table of a change and whether its live lines are tombstones.
+type childLines struct {
+	field   string
+	deleted bool
+}
+
+// tableLineRows maps the lines of one line table of the new row, then its lines the new row dropped.
+func tableLineRows(dt *doctype.DocType, head Row, ev Change, src map[string]any, t childLines) ([]Row, error) {
 	f := dt.Facts
 	var rows []Row
 	seen := map[string]bool{}
-	for _, child := range childRows(src, f.Lines) {
+	for _, child := range childRows(src, t.field) {
 		id, err := lineID(dt, ev, child)
 		if err != nil {
 			return nil, err
 		}
 		seen[id] = true
-		rows = append(rows, withLineID(lineRow(head, f, src, child, deleted), id))
+		rows = append(rows, withLineID(lineRow(head, f, src, childLine{t.field, child}, t.deleted), id))
 	}
 	if ev.Deleted {
 		return rows, nil
 	}
-	for _, child := range childRows(ev.OldData, f.Lines) {
+	for _, child := range childRows(ev.OldData, t.field) {
 		id, err := lineID(dt, ev, child)
 		if err != nil {
 			return nil, err
 		}
 		if !seen[id] {
-			rows = append(rows, withLineID(lineRow(head, f, src, child, true), id))
+			rows = append(rows, withLineID(lineRow(head, f, src, childLine{t.field, child}, true), id))
 		}
 	}
 	return rows, nil
@@ -116,7 +136,7 @@ func lineID(dt *doctype.DocType, ev Change, child map[string]any) (string, error
 }
 
 // lineRow fills a copy of the header with one child line; header measures stay on the header.
-func lineRow(head Row, f *doctype.FactModel, rec, child map[string]any, deleted bool) Row {
+func lineRow(head Row, f *doctype.FactModel, rec map[string]any, child childLine, deleted bool) Row {
 	head.Deleted = deleted
 	head.Measures = measureValues(f.Measures, nil, child)
 	head.Dimensions = dimensionValues(f.Dimensions, rec, child)
@@ -199,8 +219,14 @@ func instant(v any) time.Time {
 	return time.Time{}
 }
 
+// childLine is one child row and the Table field it belongs to. The zero value is no line: a header row.
+type childLine struct {
+	field string
+	row   map[string]any
+}
+
 // measureValues reads each measure from rec or line; an absent value is zero.
-func measureValues(ms []doctype.FactMeasure, rec, line map[string]any) map[string]decimal.Decimal {
+func measureValues(ms []doctype.FactMeasure, rec map[string]any, line childLine) map[string]decimal.Decimal {
 	out := make(map[string]decimal.Decimal, len(ms))
 	for _, m := range ms {
 		d, _ := numeric.Parse(valueAt(m.Field, rec, line))
@@ -210,7 +236,7 @@ func measureValues(ms []doctype.FactMeasure, rec, line map[string]any) map[strin
 }
 
 // dimensionValues reads each dimension the same way measureValues reads measures.
-func dimensionValues(ds []doctype.FactDimension, rec, line map[string]any) map[string]string {
+func dimensionValues(ds []doctype.FactDimension, rec map[string]any, line childLine) map[string]string {
 	out := make(map[string]string, len(ds))
 	for _, d := range ds {
 		out[d.ColumnName()] = text(valueAt(d.Field, rec, line))
@@ -218,10 +244,14 @@ func dimensionValues(ds []doctype.FactDimension, rec, line map[string]any) map[s
 	return out
 }
 
-// valueAt resolves a record or "lines.name" path against the record or the line.
-func valueAt(path string, rec, line map[string]any) any {
-	if _, leaf, dotted := strings.Cut(path, "."); dotted {
-		return line[leaf]
+// valueAt resolves a record path against the record, or a "table.name" path against the line when the
+// line belongs to that table. A path on another table has no value on this line.
+func valueAt(path string, rec map[string]any, line childLine) any {
+	if table, leaf, dotted := strings.Cut(path, "."); dotted {
+		if table != line.field {
+			return nil
+		}
+		return line.row[leaf]
 	}
 	return rec[path]
 }

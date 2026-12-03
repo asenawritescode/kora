@@ -22,7 +22,8 @@ const factAlias = "t"
 type dimension struct {
 	name  string           // as requested: "supplier", "items.product" or "items.product.category"
 	alias string           // column of the derived table the group reads
-	line  bool             // the fact dimension is on the child table named by facts lines
+	line  bool             // the fact dimension is on a child table
+	table string           // the Table field of that child table; empty for a header dimension
 	joins []join           // one per Link field followed; empty for a plain fact dimension
 	leaf  string           // field read from the last joined record type; empty for a plain fact dimension
 	label *doctype.DocType // record type whose titles label the group values; nil for none
@@ -81,7 +82,7 @@ func (p *plan) dimensionOf(cat Catalog, name string, index int) (dimension, erro
 	if !ok {
 		return dimension{}, fmt.Errorf("dimension %q is not a facts dimension of %s", name, p.model.Name)
 	}
-	dim := dimension{name: name, alias: fd.ColumnName(), line: fieldPath(fd.Field).isLine()}
+	dim := dimension{name: name, alias: fd.ColumnName(), line: fieldPath(fd.Field).isLine(), table: fieldPath(fd.Field).table()}
 	rest := strings.Split(name, ".")[segments:]
 	if len(rest) == 0 {
 		if fd.Field == ownerColumn {
@@ -98,13 +99,13 @@ func (p *plan) dimensionOf(cat Catalog, name string, index int) (dimension, erro
 	return p.pathDimension(cat, dim, fd, rest, index)
 }
 
-// holderOf is the record type that holds a fact dimension's field: the record, or the child table for a
-// dimension named by facts lines. It is nil when the child table is not in the catalog.
+// holderOf is the record type that holds a fact dimension's field: the record, or the child table the
+// dimension's path names. It is nil when the child table is not in the catalog.
 func (p *plan) holderOf(cat Catalog, fd doctype.FactDimension) *doctype.DocType {
 	if !fieldPath(fd.Field).isLine() {
 		return p.model
 	}
-	lf := p.model.GetField(p.model.Facts.Lines)
+	lf := p.model.GetField(fieldPath(fd.Field).table())
 	if lf == nil {
 		return nil
 	}

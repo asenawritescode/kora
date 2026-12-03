@@ -297,15 +297,26 @@ func (p *plan) addGrouping(cat Catalog, q Query) error {
 
 // checkLineSplit refuses a query that splits a header sum by a line dimension. A header total repeats on
 // every line of its record, so split by product it would count the sale once per line of the product.
+// A line sum split by a dimension of another line table is refused too: those lines never carry it.
 // Counts and distinct counts split by a line dimension stay allowed: they count records.
 func (p plan) checkLineSplit() error {
 	if !p.hasLineDim() {
 		return nil
 	}
 	for _, s := range p.series {
-		if s.agg == aggSum && !s.line {
+		if s.agg != aggSum {
+			continue
+		}
+		if !s.line {
 			return fmt.Errorf("%w: %q is a header total and cannot be split by %s; use a line measure",
 				ErrMeasureNotOnLines, s.metric, p.lineDimName())
+		}
+		table := lineTable(p.model.Facts, s.column)
+		for _, dim := range p.dims {
+			if dim.line && dim.table != table {
+				return fmt.Errorf("%w: %q is summed from the %s lines and cannot be split by %s, a dimension of the %s lines",
+					ErrMeasureNotOnLines, s.metric, table, dim.name, dim.table)
+			}
 		}
 	}
 	return nil
