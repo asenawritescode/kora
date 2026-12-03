@@ -15,7 +15,7 @@ import (
 )
 
 // Change is one decoded record event; the caller fills Owner and Created (not in the payload).
-// A delete has Data nil and Deleted set.
+// A delete has Deleted set and carries the deleted record in Data or OldData.
 type Change struct {
 	RecordID   string
 	Owner      string
@@ -25,6 +25,15 @@ type Change struct {
 	Deleted    bool
 	Data       map[string]any
 	OldData    map[string]any
+}
+
+// source is the record state a change maps from. A delete carries the deleted record in Data (the orm's
+// payload) or OldData; any other change maps Data, falling back to OldData.
+func (ev Change) source() map[string]any {
+	if ev.Deleted && ev.OldData != nil || ev.Data == nil {
+		return ev.OldData
+	}
+	return ev.Data
 }
 
 // Row is one fact row with a value for every column. Measures and Dimensions are keyed
@@ -48,10 +57,7 @@ type Row struct {
 // A line without a name is an error: no line row is written under an empty id.
 func Map(dt *doctype.DocType, ev Change, clock tenanttime.Clock) (Row, []Row, error) {
 	f := dt.Facts
-	src := ev.Data
-	if ev.Deleted || src == nil {
-		src = ev.OldData
-	}
+	src := ev.source()
 	// A record in an excluded status is tombstoned like a delete, so it has no live facts.
 	deleted := ev.Deleted || excluded(dt, src)
 	head := newRow(dt, ev, src, clock)

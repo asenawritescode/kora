@@ -97,6 +97,18 @@ func TestMap(t *testing.T) {
 			},
 		},
 		{
+			name: "delete tombstones from the record the orm sends as data",
+			dt:   saleFacts(),
+			change: func() Change {
+				c := base
+				c.Deleted = true
+				c.Data = withLines(line("L1", "I1", "40.25"))
+				return c
+			}(),
+			header: "SAL-1|||u1|2026-11-18|Paid|deleted|line_amount=0,total=100.5|item=,register=R1",
+			lines:  []string{"SAL-1|L1||u1|2026-11-18|Paid|deleted|line_amount=40.25,total=0|item=I1,register=R1"},
+		},
+		{
 			name: "delete tombstones header and every line from the old row",
 			dt:   saleFacts(),
 			change: func() Change {
