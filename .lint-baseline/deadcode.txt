@@ -261,7 +261,6 @@ internal/site/pack_manifest.go::CanonicalManifestJSON
 internal/site/pack_manifest.go::ManifestDigest
 internal/site/pack_manifest.go::PackDigest
 internal/site/pack_manifest.go::ParsePackDigest
-internal/site/pack_tree.go::ParsePackFile
 internal/site/pack_tree.go::ResolvePackTree
 internal/site/registry.go::removePlatformSiteRegistration
 internal/site/site.go::DiscoverAllSitesFromDBContext

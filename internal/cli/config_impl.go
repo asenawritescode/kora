@@ -263,22 +263,40 @@ func runConfigImportForSiteContext(ctx context.Context, siteName, path string, s
 	if err != nil {
 		return err
 	}
-	workflowDefinitions, err := site.ParseWorkflowDefinitionsDirectory(path + "/workflows")
+	snapshot := &doctype.ConfigSnapshot{DocTypes: doctypes, Roles: roles, Permissions: permissions, Views: views, Metrics: metricDefs, Dashboards: dashboardDefs, MinKoraVersion: Version}
+	scriptBodies, err := addImportDefinitions(path, snapshot)
 	if err != nil {
-		return fmt.Errorf("parsing Engine v2 workflow definitions: %w", err)
+		return err
 	}
-	if len(workflowDefinitions) > 0 {
-		fmt.Printf("Found %d workflow definitions\n", len(workflowDefinitions))
-	}
-
-	snapshot := &doctype.ConfigSnapshot{DocTypes: doctypes, Roles: roles, Permissions: permissions, WorkflowDefinitions: workflowDefinitions, Views: views, Metrics: metricDefs, Dashboards: dashboardDefs, MinKoraVersion: Version}
 	dialect := kdb.Resolve(siteCfg.DBType)
 	registry := doctype.NewRegistry()
-	if err := site.ImportConfigFromSnapshotContext(ctx, db, registry, siteCfg.DBName, siteName, tenantID, "Config import from "+path, snapshot, dialect, nil); err != nil {
+	if err := site.ImportConfigFromSnapshotContext(ctx, db, registry, siteCfg.DBName, siteName, tenantID, "Config import from "+path, snapshot, dialect, scriptBodies); err != nil {
 		return fmt.Errorf("activating imported config: %w", err)
 	}
 	fmt.Println("Config imported successfully.")
 	return nil
+}
+
+// addImportDefinitions completes a directory import's snapshot with its workflow
+// definitions and its scripts/ folder, read with the package path's rules, and
+// returns the script bodies by hash for activation.
+func addImportDefinitions(path string, snapshot *doctype.ConfigSnapshot) (map[string]string, error) {
+	workflowDefinitions, err := site.ParseWorkflowDefinitionsDirectory(path + "/workflows")
+	if err != nil {
+		return nil, fmt.Errorf("parsing Engine v2 workflow definitions: %w", err)
+	}
+	if len(workflowDefinitions) > 0 {
+		fmt.Printf("Found %d workflow definitions\n", len(workflowDefinitions))
+	}
+	scripts, bodies, err := site.ParseConfigDirScripts(path, snapshot.DocTypes)
+	if err != nil {
+		return nil, fmt.Errorf("parsing scripts: %w", err)
+	}
+	if len(scripts) > 0 {
+		fmt.Printf("Found %d scripts\n", len(scripts))
+	}
+	snapshot.WorkflowDefinitions, snapshot.Scripts = workflowDefinitions, scripts
+	return bodies, nil
 }
 
 func resolveConfigImportSiteConfigContext(ctx context.Context, siteName, dbName string, commonCfg *site.CommonConfig) *site.Config {

@@ -887,9 +887,9 @@
    "statements": 75
   },
   "internal/cli::runConfigImportForSiteContext": {
-   "cognitive": 23,
-   "cyclomatic": 24,
-   "statements": 60
+   "cognitive": 22,
+   "cyclomatic": 23,
+   "statements": 58
   },
   "internal/cli::runConfigRollbackContext": {
    "cognitive": 21,
