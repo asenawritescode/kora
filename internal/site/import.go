@@ -48,6 +48,7 @@ func ImportConfigForTenant(db *sql.DB, registry *doctype.Registry, dbName, siteN
 	}
 	merged := &doctype.ConfigSnapshot{}
 	names := map[string]bool{}
+	scripts := newDirScripts()
 	for _, dir := range dirs {
 		snapshot, err := parsePackSnapshot(dir)
 		if err != nil {
@@ -56,11 +57,18 @@ func ImportConfigForTenant(db *sql.DB, registry *doctype.Registry, dbName, siteN
 		if err := mergePackSnapshot(merged, snapshot, names); err != nil {
 			return err
 		}
+		if err := scripts.add(dir, snapshot.DocTypes); err != nil {
+			return err
+		}
 	}
+	if err := scripts.check(); err != nil {
+		return err
+	}
+	merged.Scripts = scripts.scripts
 	if err := resolvePrintOperations(merged); err != nil {
 		return err
 	}
-	return ImportConfigFromSnapshotForTenant(db, registry, dbName, siteName, tenantID, fmt.Sprintf("Config import from %s", configPath), merged, dialect, nil)
+	return ImportConfigFromSnapshotForTenant(db, registry, dbName, siteName, tenantID, fmt.Sprintf("Config import from %s", configPath), merged, dialect, scripts.bodies)
 }
 
 func parsePackSnapshot(configPath string) (*doctype.ConfigSnapshot, error) {
