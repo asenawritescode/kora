@@ -2359,11 +2359,6 @@
    "cyclomatic": 53,
    "statements": 108
   },
-  "internal/site::parsePackSnapshot": {
-   "cognitive": 17,
-   "cyclomatic": 17,
-   "statements": 45
-  },
   "internal/site::removePlatformSiteRegistrationByID": {
    "cognitive": 33,
    "cyclomatic": 24
