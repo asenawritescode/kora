@@ -60,10 +60,17 @@ func TestInspectOpenWorkReportsOnlyOwnedUnpublishedEvents(t *testing.T) {
 	defer database.Close()
 	owned, _ := json.Marshal(contract.EventEnvelope{ID: "evt-owned", Type: "invoice.issued", Version: 1, Source: "billing.ar", Site: "tenant-a"})
 	other, _ := json.Marshal(contract.EventEnvelope{ID: "evt-other", Type: "order.created", Version: 1, Source: "sales.orders", Site: "tenant-a"})
-	mock.ExpectQuery(`SELECT id,payload FROM _kora_outbox WHERE site=\? AND status IN \('pending','publishing','failed','blocked'\) ORDER BY created_at,id LIMIT 257`).
-		WithArgs("tenant-a").WillReturnRows(sqlmock.NewRows([]string{"id", "payload"}).AddRow("evt-owned", string(owned)).AddRow("evt-other", string(other)))
-	mock.ExpectQuery(`SELECT f.event_id,o.payload FROM _kora_outbox_delivery_failure f JOIN _kora_outbox o ON o.id=f.event_id AND o.site=f.site WHERE f.site=\? AND f.quarantined=\? ORDER BY f.updated_at,f.event_id LIMIT 257`).
-		WithArgs("tenant-a", true).WillReturnRows(sqlmock.NewRows([]string{"event_id", "payload"}).AddRow("evt-quarantined", string(owned)).AddRow("evt-other-quarantined", string(other)))
+	mock.ExpectQuery(`SELECT id FROM _kora_outbox WHERE site=\? AND status IN \('pending','publishing','failed','blocked'\) ORDER BY created_at,id LIMIT 257`).
+		WithArgs("tenant-a").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("evt-owned").AddRow("evt-other"))
+	expectPayload := func(id string, payload []byte) {
+		mock.ExpectQuery(`SELECT payload FROM _kora_outbox WHERE id = \?`).WithArgs(id).WillReturnRows(sqlmock.NewRows([]string{"payload"}).AddRow(string(payload)))
+	}
+	expectPayload("evt-owned", owned)
+	expectPayload("evt-other", other)
+	mock.ExpectQuery(`SELECT f.event_id FROM _kora_outbox_delivery_failure f JOIN _kora_outbox o ON o.id=f.event_id AND o.site=f.site WHERE f.site=\? AND f.quarantined=\? ORDER BY f.updated_at,f.event_id LIMIT 257`).
+		WithArgs("tenant-a", true).WillReturnRows(sqlmock.NewRows([]string{"event_id"}).AddRow("evt-quarantined").AddRow("evt-other-quarantined"))
+	expectPayload("evt-quarantined", owned)
+	expectPayload("evt-other-quarantined", other)
 	blockers, err := InspectOpenWork(context.Background(), database, kdb.Resolve("mysql"), "tenant-a", "billing.ar", 10)
 	if err != nil {
 		t.Fatal(err)
