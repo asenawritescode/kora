@@ -1460,77 +1460,74 @@ func (d *Dispatcher) matchesWorkerEvent(name, eventType string) bool {
 	return true
 }
 
-func (d *Dispatcher) consumerQuery(limit int) (string, []any, bool) {
-	clauses := make([]string, 0, len(d.Workers)+len(d.TransactionalWorkers))
-	args := make([]any, 0, len(d.Workers)+len(d.TransactionalWorkers)+1)
-	workerNames := make([]string, 0, len(d.Workers))
+// dueClause returns the condition under which an event row o is due for the
+// named consumer: one of its event types, no receipt and not quarantined. It
+// reports false for a consumer filtered to no event types.
+func (d *Dispatcher) dueClause(name string) (string, []any, bool) {
+	var filter string
+	var args []any
+	types, filtered := d.WorkerTypes[name]
+	if _, transactional := d.TransactionalWorkers[name]; transactional {
+		types, filtered = d.TransactionalTypes[name]
+	}
+	if patterns, patterned := d.WorkerPatterns[name]; patterned {
+		likes := make([]string, 0, len(patterns))
+		for _, pattern := range patterns {
+			likes = append(likes, `o.event_type LIKE ? ESCAPE '!'`)
+			args = append(args, pattern)
+		}
+		filter = `(` + strings.Join(likes, ` OR `) + `) AND `
+	} else if filtered {
+		eventTypes := make([]string, 0, len(types))
+		for eventType := range types {
+			eventTypes = append(eventTypes, eventType)
+		}
+		if len(eventTypes) == 0 {
+			return "", nil, false
+		}
+		sort.Strings(eventTypes)
+		for _, eventType := range eventTypes {
+			args = append(args, eventType)
+		}
+		filter = ` (o.event_type IN (?` + strings.Repeat(",?", len(eventTypes)-1) + `)) AND `
+	}
+	clause := filter + `NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`
+	return clause, append(args, name, name), true
+}
+
+// consumerNames lists the registered consumers, plain ones first, each group sorted.
+func (d *Dispatcher) consumerNames() []string {
+	plain := make([]string, 0, len(d.Workers))
 	for name := range d.Workers {
-		workerNames = append(workerNames, name)
+		plain = append(plain, name)
 	}
-	sort.Strings(workerNames)
-	for _, name := range workerNames {
-		if patterns, patterned := d.WorkerPatterns[name]; patterned {
-			patternClauses := make([]string, 0, len(patterns))
-			for _, pattern := range patterns {
-				patternClauses = append(patternClauses, `o.event_type LIKE ? ESCAPE '!'`)
-				args = append(args, pattern)
-			}
-			clauses = append(clauses, `(`+strings.Join(patternClauses, ` OR `)+`) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		} else if filter, filtered := d.WorkerTypes[name]; filtered {
-			eventTypes := make([]string, 0, len(filter))
-			for eventType := range filter {
-				eventTypes = append(eventTypes, eventType)
-			}
-			sort.Strings(eventTypes)
-			if len(eventTypes) == 0 {
-				continue
-			}
-			placeholders := make([]string, len(eventTypes))
-			for i, eventType := range eventTypes {
-				placeholders[i] = "?"
-				args = append(args, eventType)
-			}
-			clauses = append(clauses, ` (o.event_type IN (`+strings.Join(placeholders, ",")+`)) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		} else {
-			clauses = append(clauses, `NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		}
-		args = append(args, name, name)
-	}
-	transactionalNames := make([]string, 0, len(d.TransactionalWorkers))
+	transactional := make([]string, 0, len(d.TransactionalWorkers))
 	for name := range d.TransactionalWorkers {
-		transactionalNames = append(transactionalNames, name)
+		transactional = append(transactional, name)
 	}
-	sort.Strings(transactionalNames)
-	for _, name := range transactionalNames {
-		filter, filtered := d.TransactionalTypes[name]
-		if filtered {
-			eventTypes := make([]string, 0, len(filter))
-			for eventType := range filter {
-				eventTypes = append(eventTypes, eventType)
-			}
-			sort.Strings(eventTypes)
-			if len(eventTypes) == 0 {
-				continue
-			}
-			placeholders := make([]string, len(eventTypes))
-			for i, eventType := range eventTypes {
-				placeholders[i] = "?"
-				args = append(args, eventType)
-			}
-			clauses = append(clauses, ` (o.event_type IN (`+strings.Join(placeholders, ",")+`)) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
-		} else {
-			clauses = append(clauses, `NOT EXISTS (SELECT 1 FROM _kora_outbox_receipt r WHERE r.consumer_name=? AND r.event_id=o.id) AND NOT EXISTS (SELECT 1 FROM _kora_outbox_delivery_failure f WHERE f.consumer_name=? AND f.event_id=o.id AND f.quarantined=TRUE)`)
+	sort.Strings(plain)
+	sort.Strings(transactional)
+	return append(plain, transactional...)
+}
+
+// consumerQuery selects the ids of the oldest events due for any consumer. It
+// reports false when no consumer can have due events.
+func (d *Dispatcher) consumerQuery(limit int) (string, []any, bool) {
+	var clauses []string
+	var args []any
+	for _, name := range d.consumerNames() {
+		if clause, clauseArgs, ok := d.dueClause(name); ok {
+			clauses = append(clauses, clause)
+			args = append(args, clauseArgs...)
 		}
-		args = append(args, name, name)
 	}
 	if len(clauses) == 0 {
 		return "", nil, false
 	}
-	args = append(args, limit)
 	// The selection reads ids only, in the order of idx_outbox_created_at, so
 	// the database never sorts rows that carry their payload.
 	query := `SELECT o.id FROM _kora_outbox o WHERE (` + strings.Join(clauses, ` OR `) + `) ORDER BY o.created_at,o.id LIMIT ?`
-	return query, args, true
+	return query, append(args, limit), true
 }
 
 func (d *Dispatcher) runTransactional(ctx context.Context, name, eventID string, event contract.EventEnvelope, worker TransactionalWorker) error {
