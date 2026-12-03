@@ -20,7 +20,6 @@ import (
 
 var (
 	errAsyncHookQueueClosed = errors.New("async hook queue is closed")
-	errAsyncHookQueueFull   = errors.New("async hook queue is full")
 	ErrAsyncHookQueueSize   = errors.New("async hook queue size must be positive")
 	ErrAsyncHookPayloadSize = errors.New("async hook payload exceeds its byte limit")
 )
@@ -71,7 +70,8 @@ func StartAsyncHookWorker(opts AsyncHookOptions) (*AsyncHookWorker, error) {
 
 // NewAsyncHookWorker prepares the bounded queue without launching its consumer.
 // It bounds both the queued request count and the estimated serialized bytes;
-// the estimate is conservative and stops once a limit is hit.
+// the estimate is conservative and stops once a limit is hit. A full queue
+// makes Enqueue wait for space instead of dropping the hook.
 func NewAsyncHookWorker(opts AsyncHookOptions) (*AsyncHookWorker, error) {
 	if opts.QueueSize <= 0 {
 		return nil, ErrAsyncHookQueueSize
@@ -87,10 +87,7 @@ func NewAsyncHookWorker(opts AsyncHookOptions) (*AsyncHookWorker, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	worker := &AsyncHookWorker{
-		sink: &asyncHookQueueSink{
-			queue: make(chan asyncHookQueueItem, opts.QueueSize), maxQueuedBytes: opts.MaxQueuedBytes,
-			maxEventBytes: opts.MaxEventBytes,
-		},
+		sink:   newAsyncHookQueueSink(opts.QueueSize, opts.MaxQueuedBytes, opts.MaxEventBytes),
 		ctx:    ctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
@@ -301,9 +298,15 @@ func acquireAsyncHookWork(ctx context.Context, admission interface {
 	}
 }
 
+// asyncHookQueueSink is a FIFO queue with one consumer, so hooks run in the
+// order they were accepted. When it is full, Enqueue waits for the consumer to
+// free space (backpressure) rather than dropping the hook.
 type asyncHookQueueSink struct {
-	mu             sync.Mutex
-	queue          chan asyncHookQueueItem
+	mu    sync.Mutex
+	queue chan asyncHookQueueItem
+	// space is closed and replaced whenever the consumer frees capacity or the
+	// queue closes, waking every Enqueue that is waiting for room.
+	space          chan struct{}
 	closed         bool
 	maxQueuedBytes uint64
 	maxEventBytes  uint64
@@ -325,52 +328,92 @@ type AsyncHookQueueSnapshot struct {
 	MaxQueuedItems int
 }
 
+func newAsyncHookQueueSink(count int, queuedBytes, eventBytes uint64) *asyncHookQueueSink {
+	return &asyncHookQueueSink{
+		queue: make(chan asyncHookQueueItem, count), space: make(chan struct{}),
+		maxQueuedBytes: queuedBytes, maxEventBytes: eventBytes,
+	}
+}
+
 func (q *asyncHookQueueSink) isClosed() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.closed
 }
 
+// Enqueue accepts the hook, waiting while the queue is full. It returns an
+// error only when the payload exceeds the per-event limit, the queue closes
+// (shutdown) or ctx ends before space frees up.
 func (q *asyncHookQueueSink) Enqueue(ctx context.Context, req orm.AsyncHookRequest) error {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.closed {
-		return errAsyncHookQueueClosed
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if q.maxEventBytes == 0 || q.maxQueuedBytes == 0 {
 		return errors.New("async hook queue byte limits are not configured")
 	}
 	size, err := estimateHookPayloadBytes(reflect.ValueOf(req), q.maxEventBytes, 0)
 	if err != nil || size > q.maxEventBytes {
-		q.rejectedItems++
+		q.reject()
 		return ErrAsyncHookPayloadSize
 	}
-	if size > q.maxQueuedBytes-q.queuedBytes {
-		q.rejectedItems++
-		return errAsyncHookQueueFull
-	}
-	select {
-	case q.queue <- asyncHookQueueItem{request: req, bytes: size}:
-		q.queuedBytes += size
-		return nil
-	default:
-		return errAsyncHookQueueFull
+	item := asyncHookQueueItem{request: req, bytes: size}
+	for {
+		space, err := q.offer(item)
+		if err != nil || space == nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			q.reject()
+			return ctx.Err()
+		case <-space:
+		}
 	}
 }
 
+// offer queues item when there is room. Otherwise it returns the channel that
+// is closed when room may have freed up.
+func (q *asyncHookQueueSink) offer(item asyncHookQueueItem) (<-chan struct{}, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		q.rejectedItems++
+		return nil, errAsyncHookQueueClosed
+	}
+	if item.bytes > q.maxQueuedBytes-q.queuedBytes {
+		return q.space, nil
+	}
+	select {
+	case q.queue <- item:
+		q.queuedBytes += item.bytes
+		return nil, nil
+	default:
+		return q.space, nil
+	}
+}
+
+func (q *asyncHookQueueSink) reject() {
+	q.mu.Lock()
+	q.rejectedItems++
+	q.mu.Unlock()
+}
+
+// releaseBytes returns a consumed item's capacity and wakes waiting producers.
 func (q *asyncHookQueueSink) releaseBytes(size uint64) {
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	if size >= q.queuedBytes {
 		q.queuedBytes = 0
 	} else {
 		q.queuedBytes -= size
 	}
-	q.mu.Unlock()
+	if !q.closed {
+		close(q.space)
+		q.space = make(chan struct{})
+	}
 }
 
 func (q *asyncHookQueueSink) Snapshot() AsyncHookQueueSnapshot {
@@ -534,6 +577,7 @@ func (q *asyncHookQueueSink) Close() {
 	if !q.closed {
 		q.closed = true
 		close(q.queue)
+		close(q.space)
 	}
 }
 
