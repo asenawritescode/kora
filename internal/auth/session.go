@@ -1484,13 +1484,14 @@ func enforceAuthRateLimit(c *gin.Context, key string, limit int, window time.Dur
 	if ok {
 		return true
 	}
-	if retryAfter > 0 {
-		c.Header("Retry-After", fmt.Sprintf("%d", int(retryAfter.Seconds())+1))
-	}
+	seconds := int(retryAfter.Seconds()) + 1
+	c.Header("Retry-After", fmt.Sprintf("%d", seconds))
 	c.JSON(http.StatusTooManyRequests, gin.H{
 		"error": gin.H{
-			"type":    "rate_limited",
-			"message": "Too many authentication attempts. Please try again later.",
+			"type":                "rate_limited",
+			"code":                "auth.rate_limited",
+			"message":             "Too many sign-in attempts. Try again later.",
+			"retry_after_seconds": seconds,
 		},
 	})
 	return false

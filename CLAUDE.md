@@ -99,6 +99,8 @@ Request  → Recovery → RequestID → SecurityHeaders → CORS → SiteRouter 
          → /api/auth: public (no guard)
 ```
 
+**Password sign-in limits** (`POST /api/auth/login`, `internal/auth/password_login_limits.go`), per site and 10-minute window: an account (email) takes at most 8 failed attempts, and a correct password clears them; a client IP takes at most 8 failed attempts across all accounts (a correct password returns only its own slot); a client IP takes at most 64 attempts in total. Successful sign-ins never lock an account. Refusals answer 429 `auth.rate_limited` with `Retry-After` and `retry_after_seconds`.
+
 ### Multi-Site Routing
 
 Three methods coexist:
