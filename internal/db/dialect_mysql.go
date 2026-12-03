@@ -353,7 +353,7 @@ func (d *MySQLDialect) ParseError(err error, dt *doctype.DocType) *doctype.Valid
 	}
 	switch mysqlErr.Number {
 	case 1062: // Duplicate entry
-		fieldName := parseMySQLKeyField(mysqlErr.Message, dt.RawTableName())
+		fieldName := parseMySQLKeyField(mysqlErr.Message, dt)
 		if fieldName != "" {
 			label := fieldName
 			if f := dt.GetField(fieldName); f != nil {
@@ -626,7 +626,7 @@ func (d *MySQLDialect) SystemTableSQL() []string {
 // parseMySQLKeyField returns the field a duplicate-entry message names. MySQL 8
 // reports the key as "<table>.uq_<table>_<field>", older servers as
 // "uq_<table>_<field>" or "uq_<field>".
-func parseMySQLKeyField(msg, table string) string {
+func parseMySQLKeyField(msg string, dt *doctype.DocType) string {
 	idx := strings.Index(msg, "key '")
 	if idx < 0 {
 		return ""
@@ -640,7 +640,7 @@ func parseMySQLKeyField(msg, table string) string {
 	if dot := strings.LastIndexByte(key, '.'); dot >= 0 {
 		key = key[dot+1:]
 	}
-	if field := uniqueIndexName(key).field(table); field != "" {
+	if field := uniqueIndexName(key).fieldOf(dt); field != "" {
 		return field
 	}
 	return strings.TrimPrefix(key, "uq_")

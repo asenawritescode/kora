@@ -76,6 +76,25 @@ func TestPackageUpgradeBlockers(t *testing.T) {
 	}
 }
 
+// A child type's rows live in one table per parent table field, so a unique child field is checked
+// against those tables, not the child type's own unused table.
+func TestPackageUpgradeBlockersCountsChildTables(t *testing.T) {
+	line := func(unique bool) *doctype.DocType {
+		return &doctype.DocType{Name: "Sale Line", IsChildTable: true, Fields: []doctype.Field{{Fieldname: "reference", Fieldtype: "Data", Unique: unique}}}
+	}
+	sale := saleType(doctype.Field{Fieldname: "lines", Fieldtype: "Table", Options: "Sale Line"})
+	live := map[string]*schema.TableInfo{"tabSale": {}, "tabSale Line": {}, "tabSale__lines": {}}
+	rows := map[string]int64{"tabSale__lines": 5}
+	got, err := packageUpgradeBlockers(context.Background(), live, func(_ context.Context, table string) (int64, error) { return rows[table], nil },
+		snapshotOf(sale, line(false)), snapshotOf(sale, line(true)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`Sale lines has 5 records and the package adds unique field "reference"`}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("blockers = %q, want %q", got, want)
+	}
+}
+
 func TestPackageUpgradeBlockersStopsWhenRecordsCannotBeCounted(t *testing.T) {
 	boom := errors.New("database is away")
 	live := map[string]*schema.TableInfo{"tabSale": {Name: "tabSale"}}

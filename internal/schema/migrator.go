@@ -275,7 +275,7 @@ func ComputeDiff(doctypes []*doctype.DocType, getDocType func(string) *doctype.D
 				}
 				// Avoid duplicate entries.
 				if !slices.Contains(diff.NewTables, childTableName) {
-					diff.NewTables = append(diff.NewTables, childTableName)
+					diff.addChildTable(childTableName, childDT)
 				}
 			} else if childDT != nil {
 				// Child table already exists AND child doctype is now available.
@@ -817,6 +817,7 @@ func (d *Diff) addMissingUniqueIndexes(tableName string, dt *doctype.DocType, li
 // relaxes columns whose field is no longer required.
 func (d *Diff) addChildColumns(childTableName string, childDT *doctype.DocType, existingTable *TableInfo, dialect db.SchemaDialect) {
 	d.addRelaxedColumns(childTableName, childDT.DataFields(), existingTable, dialect)
+	d.syncChildUniqueIndexes(childTableName, childDT, existingTable)
 	for _, cf := range childDT.DataFields() {
 		if cf.Fieldtype == "Table" {
 			continue
@@ -835,6 +836,37 @@ func (d *Diff) addChildColumns(childTableName string, childDT *doctype.DocType, 
 				"child_table", childTableName,
 				"column", cf.Fieldname,
 				"child_doctype", childDT.Name)
+		}
+	}
+}
+
+// addChildTable creates a child table with the unique indexes of its child type.
+func (d *Diff) addChildTable(table string, childDT *doctype.DocType) {
+	d.NewTables = append(d.NewTables, table)
+	d.syncChildUniqueIndexes(table, childDT, nil)
+}
+
+// syncChildUniqueIndexes enforces the child type's unique fields on one child
+// table, the rows of one parent type's table field. A unique child field is
+// unique across every record of that parent type, not only within one record;
+// another table field using the same child type has its own table and index.
+// The index of a field that is no longer unique is dropped. live is nil for a
+// table created in this pass.
+func (d *Diff) syncChildUniqueIndexes(table string, childDT *doctype.DocType, live *TableInfo) {
+	for _, f := range childDT.DataFields() {
+		if f.Fieldtype == "Table" || !f.IsDataField() {
+			continue
+		}
+		expected := fmt.Sprintf("uq_%s_%s", table, f.Fieldname)
+		var uniqueNames []string
+		if live != nil && live.Columns[f.Fieldname] != nil {
+			uniqueNames = live.Columns[f.Fieldname].UniqueIndexNames
+		}
+		switch {
+		case f.Unique && len(uniqueNames) == 0:
+			d.NewIndexes[table] = append(d.NewIndexes[table], IndexAdd{Table: table, Columns: []string{f.Fieldname}, Unique: true})
+		case !f.Unique && slices.Contains(uniqueNames, expected):
+			d.DropIndexes = append(d.DropIndexes, IndexDrop{Table: table, Name: expected})
 		}
 	}
 }

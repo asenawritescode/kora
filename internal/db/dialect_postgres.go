@@ -371,7 +371,7 @@ func (d *PostgresDialect) ParseError(err error, dt *doctype.DocType) *doctype.Va
 	}
 	switch pqErr.Code {
 	case "23505": // unique_violation
-		fieldName := uniqueIndexName(pqErr.Constraint).field(dt.RawTableName())
+		fieldName := uniqueIndexName(pqErr.Constraint).fieldOf(dt)
 		if fieldName == "" {
 			fieldName = pqErr.Column
 		}
@@ -418,6 +418,27 @@ func (c uniqueIndexName) field(table string) string {
 		return ""
 	}
 	return strings.TrimPrefix(string(c), prefix)
+}
+
+// fieldOf returns the field of dt the index was built for. The index of a
+// child type's field is on a child table, tab<Parent>__<tablefield>, so when
+// the name is not for dt's own table it is matched by the longest field name
+// it ends with.
+func (c uniqueIndexName) fieldOf(dt *doctype.DocType) string {
+	own := c.field(dt.RawTableName())
+	if (own != "" && dt.GetField(own) != nil) || !strings.HasPrefix(string(c), "uq_") {
+		return own
+	}
+	match := ""
+	for _, f := range dt.DataFields() {
+		if strings.HasSuffix(string(c), "_"+f.Fieldname) && len(f.Fieldname) > len(match) {
+			match = f.Fieldname
+		}
+	}
+	if match == "" {
+		return own
+	}
+	return match
 }
 
 func (d *PostgresDialect) Placeholder(n int) string {

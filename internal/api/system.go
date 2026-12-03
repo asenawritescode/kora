@@ -1292,7 +1292,7 @@ func (h *Handler) HandleConfigVersionActivate(c *gin.Context) {
 	dbName := h.siteDatabaseName(c, db)
 	ddlStatements, err := schema.PlanSnapshotActivation(db, dbName, h.siteDialect(c), reg, snapshot, changeList.String, versionID)
 	if err != nil {
-		internalError(c, "planning config activation DDL", err)
+		writeActivationPlanError(c, err)
 		return
 	}
 	planJSON, err := json.Marshal(ddlStatements)
@@ -2629,4 +2629,15 @@ func RegisterSystemRoutes(apiGroup *gin.RouterGroup, handler *Handler) {
 		admin.GET("/permissions", handler.HandleSystemPermissions)
 		admin.PUT("/permissions", handler.HandleSystemPermissionsSave)
 	}
+}
+
+// writeActivationPlanError answers an activation whose schema plan failed. Stored values that
+// repeat in a field the change makes unique are the caller's to fix (409); anything else is internal.
+func writeActivationPlanError(c *gin.Context, err error) {
+	var duplicates *schema.DuplicateValuesError
+	if errors.As(err, &duplicates) {
+		writeError(c, http.StatusConflict, "schema.duplicate_values", duplicates.Error(), map[string]any{"table": duplicates.Table, "field": duplicates.Field, "values": duplicates.Values})
+		return
+	}
+	internalError(c, "planning config activation DDL", err)
 }

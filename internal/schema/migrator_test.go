@@ -263,6 +263,53 @@ func TestComputeDiff_UniqueFieldOnExistingTable(t *testing.T) {
 	}
 }
 
+// A unique child field is enforced on the parent's child table, where the rows live.
+func TestComputeDiff_UniqueChildField(t *testing.T) {
+	const table = "tabSale__lines"
+	line := func(unique bool) *doctype.DocType {
+		return &doctype.DocType{Name: "Sale Line", IsChildTable: true, Fields: []doctype.Field{{Fieldname: "reference", Fieldtype: "Data", Unique: unique}}}
+	}
+	sale := &doctype.DocType{Name: "Sale", Fields: []doctype.Field{{Fieldname: "lines", Fieldtype: "Table", Options: "Sale Line"}}}
+	indexed := map[string]*ColumnInfo{"reference": {Name: "reference", Indexed: true, UniqueIndexNames: []string{"uq_tabSale__lines_reference"}}}
+	tests := []struct {
+		name       string
+		unique     bool
+		live       *TableInfo
+		wantCreate bool
+		wantDrop   bool
+	}{
+		{"new child table", true, nil, true, false},
+		{"existing child table without the index", true, &TableInfo{Name: table, Columns: map[string]*ColumnInfo{"reference": {Name: "reference"}}}, true, false},
+		{"existing child table missing the column", true, &TableInfo{Name: table, Columns: map[string]*ColumnInfo{}}, true, false},
+		{"index already there", true, &TableInfo{Name: table, Columns: indexed}, false, false},
+		{"field no longer unique", false, &TableInfo{Name: table, Columns: indexed}, false, true},
+		{"never unique", false, &TableInfo{Name: table, Columns: map[string]*ColumnInfo{"reference": {Name: "reference"}}}, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			child := line(tt.unique)
+			live := map[string]*TableInfo{"tabSale": {Name: "tabSale", Columns: map[string]*ColumnInfo{"lines": {}}}}
+			if tt.live != nil {
+				live[table] = tt.live
+			}
+			dialect := newMySQLDialect()
+			resolve := func(string) *doctype.DocType { return child }
+			diff := ComputeDiff([]*doctype.DocType{sale}, resolve, live, dialect)
+			created := len(diff.NewIndexes[table]) == 1 && diff.NewIndexes[table][0].Unique
+			if created != tt.wantCreate {
+				t.Fatalf("creates the unique index = %v, want %v: %#v", created, tt.wantCreate, diff.NewIndexes)
+			}
+			if dropped := len(diff.DropIndexes) == 1 && diff.DropIndexes[0].Name == "uq_tabSale__lines_reference"; dropped != tt.wantDrop {
+				t.Fatalf("drops the unique index = %v, want %v: %#v", dropped, tt.wantDrop, diff.DropIndexes)
+			}
+			statements := diff.GenerateDDL([]*doctype.DocType{sale}, resolve, dialect)
+			if tt.wantCreate && !contains(statements[len(statements)-1], "CREATE UNIQUE INDEX `uq_tabSale__lines_reference` ON `tabSale__lines`") {
+				t.Fatalf("DDL = %#v, want the child table's unique index last", statements)
+			}
+		})
+	}
+}
+
 func TestComputeDiff_UniqueIndexIsCreatedAfterItsColumn(t *testing.T) {
 	dt := &doctype.DocType{Name: "Sale", Fields: []doctype.Field{{Fieldname: "reference", Fieldtype: "Data", Unique: true}}}
 	live := map[string]*TableInfo{"tabSale": {Name: "tabSale", Columns: map[string]*ColumnInfo{}}}

@@ -655,3 +655,27 @@ func TestPostgresUniqueConstraintFieldName(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresUniqueIndexFieldOfChildTable(t *testing.T) {
+	line := &doctype.DocType{Name: "Sale Line", IsChildTable: true, Fields: []doctype.Field{
+		{Fieldname: "reference", Fieldtype: "Data"}, {Fieldname: "line_reference", Fieldtype: "Data"},
+	}}
+	tests := []struct {
+		name       string
+		constraint uniqueIndexName
+		want       string
+	}{
+		{"own table", "uq_tabSale Line_reference", "reference"},
+		{"child table", "uq_tabSale__lines_reference", "reference"},
+		{"longest field wins", "uq_tabSale__lines_line_reference", "line_reference"},
+		{"unknown field", "uq_tabSale__lines_other", ""},
+		{"not a unique index", "idx_tabSale__lines_reference", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.constraint.fieldOf(line); got != tt.want {
+				t.Fatalf("fieldOf(%q) = %q, want %q", tt.constraint, got, tt.want)
+			}
+		})
+	}
+}

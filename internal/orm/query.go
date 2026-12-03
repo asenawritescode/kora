@@ -452,13 +452,7 @@ func (tx *TxManager) InsertInTx(dbTx *sql.Tx, dt *doctype.DocType, doc *doctype.
 			return fmt.Errorf("child doctype %q not found", f.Options)
 		}
 		if err := tx.insertFreshChildRows(dbTx, dt, f, children, doc.Name); err != nil {
-			if validationErr := tx.Dialect.ParseError(err, childDT); validationErr != nil {
-				if validationErr.Type == "UniqueConstraint" {
-					return fmt.Errorf("%w: %w", ErrDuplicate, validationErr)
-				}
-				return fmt.Errorf("%w: %w", ErrValidation, validationErr)
-			}
-			return fmt.Errorf("inserting child rows in %s: %w", f.Fieldname, err)
+			return tx.childRowError(childDT, fmt.Errorf("inserting child rows in %s: %w", f.Fieldname, err))
 		}
 	}
 
