@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"testing"
 	"time"
@@ -66,8 +67,8 @@ func TestProcessOneDurableLifecycleHookCommitsFencedReceipt(t *testing.T) {
 	}
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE _kora_script_invocation SET status = 'uncertain'").WithArgs("tenant-a").WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, payload_json, attempts, lease_fence, external_effect_started FROM _kora_script_invocation WHERE tenant_id = ? AND ((status = 'pending' AND next_attempt_at <= CURRENT_TIMESTAMP(6)) OR (status = 'running' AND external_effect_started = FALSE AND lease_until <= CURRENT_TIMESTAMP(6))) ORDER BY next_attempt_at, id LIMIT ? FOR UPDATE SKIP LOCKED")).
-		WithArgs("tenant-a", uint16(1)).WillReturnRows(sqlmock.NewRows([]string{"id", "payload_json", "attempts", "lease_fence", "external_effect_started"}).AddRow("invocation-id", payload, 0, 0, false))
+	mock.ExpectQuery(regexp.QuoteMeta("FROM _kora_script_invocation WHERE tenant_id = ? AND status IN ('pending', 'running') ORDER BY created_at, source_operation_id, sequence_no LIMIT ?")).
+		WithArgs("tenant-a", uint16(script.MaxAsyncHookBatch)).WillReturnRows(sqlmock.NewRows([]string{"id", "payload_json", "attempts", "lease_fence", "due"}).AddRow("invocation-id", payload, 0, 0, 1))
 	mock.ExpectExec("UPDATE _kora_script_invocation SET status = 'running'").WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "invocation-id", "tenant-a", uint64(0)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	mock.ExpectBegin()
@@ -92,5 +93,24 @@ func TestProcessOneDurableLifecycleHookCommitsFencedReceipt(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal("SQL expectations:", err)
+	}
+}
+
+func TestLifecycleHookFailureOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		err             error
+		externalStarted bool
+		want            script.AsyncHookOutcome
+	}{
+		{"script error is retried", errors.New("boom"), false, script.AsyncHookOutcome{Error: "boom", Retry: true}},
+		{"busy tenant keeps the attempt", script.ErrTenantCapacity, false, script.AsyncHookOutcome{Error: script.ErrTenantCapacity.Error(), Retry: true, NotStarted: true}},
+		{"external effect is uncertain", errors.New("boom"), true, script.AsyncHookOutcome{Error: "boom", Uncertain: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := lifecycleHookFailure(tc.err, tc.externalStarted); got != tc.want {
+				t.Fatalf("outcome = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

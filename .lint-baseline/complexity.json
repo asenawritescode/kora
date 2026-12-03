@@ -1432,7 +1432,7 @@
   "internal/engine::processOneDurableLifecycleHook": {
    "cognitive": 35,
    "cyclomatic": 43,
-   "statements": 89
+   "statements": 88
   },
   "internal/engine::registerRequestNotifications": {
    "cyclomatic": 16
@@ -2171,19 +2171,15 @@
    "cyclomatic": 35
   },
   "internal/script::(*Store).ClaimAsyncHooks": {
-   "cognitive": 36,
-   "cyclomatic": 31
+   "cognitive": 16,
+   "cyclomatic": 20
   },
   "internal/script::(*Store).FinishAsyncHook": {
-   "cognitive": 22,
-   "cyclomatic": 26
+   "cyclomatic": 18
   },
   "internal/script::(*Store).Update": {
    "cognitive": 16,
    "cyclomatic": 17
-  },
-  "internal/script::ClaimAsyncHooks": {
-   "statements": 60
   },
   "internal/script::Execute": {
    "statements": 51

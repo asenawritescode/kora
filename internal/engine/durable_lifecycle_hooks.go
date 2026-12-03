@@ -135,7 +135,7 @@ func processOneDurableLifecycleHook(ctx context.Context, w *lifecycleHookPass) (
 		return false, err
 	}
 	defer release()
-	claims, err := w.Store.ClaimAsyncHooks(ctx, w.tenant, w.owner, 1, durableLifecycleHookLease)
+	claims, err := w.Store.ClaimAsyncHooks(ctx, w.tenant, w.owner, script.MaxAsyncHookBatch, durableLifecycleHookLease)
 	if err != nil {
 		return false, err
 	}
@@ -230,12 +230,11 @@ func processOneDurableLifecycleHook(ctx context.Context, w *lifecycleHookPass) (
 	if runErr != nil {
 		_ = execTx.Rollback()
 		committed = true
-		outcome := script.AsyncHookOutcome{Error: boundedWorkflowScriptError(runErr), Retry: true}
-		if journal.Started() {
-			outcome.Retry, outcome.Uncertain = false, true
-		}
+		outcome := lifecycleHookFailure(runErr, journal.Started())
 		finishErr := finishDurableLifecycleHook(ctx, w.Store, claim, outcome)
-		w.logExecution(invocation, user, duration, "error", outcome.Error)
+		if !outcome.NotStarted {
+			w.logExecution(invocation, user, duration, "error", outcome.Error)
+		}
 		return true, finishErr
 	}
 	if err := w.Store.SucceedAsyncHookTx(callCtx, execTx, claim); err != nil {
@@ -314,6 +313,19 @@ func (j *durableLifecycleHookJournal) Started() bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.started
+}
+
+// lifecycleHookFailure is the outcome of a hook whose script failed. A script
+// refused a tenant slot never started: it is retried without using an attempt.
+func lifecycleHookFailure(runErr error, externalStarted bool) script.AsyncHookOutcome {
+	outcome := script.AsyncHookOutcome{Error: boundedWorkflowScriptError(runErr), Retry: true}
+	switch {
+	case externalStarted:
+		outcome.Retry, outcome.Uncertain = false, true
+	case errors.Is(runErr, script.ErrTenantCapacity):
+		outcome.NotStarted = true
+	}
+	return outcome
 }
 
 func finishDurableLifecycleHook(ctx context.Context, store script.AsyncHookInvocationStore, claim script.AsyncHookClaim, outcome script.AsyncHookOutcome) error {

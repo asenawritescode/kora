@@ -45,9 +45,13 @@ type AsyncHookClaim struct {
 }
 
 type AsyncHookOutcome struct {
-	Success    bool
-	Retry      bool
-	Uncertain  bool
+	Success   bool
+	Retry     bool
+	Uncertain bool
+	// NotStarted marks a hook whose script never ran, because the tenant's
+	// script slots were busy. It is retried without using one of its
+	// MaxAsyncHookAttempts, so a busy tenant delays hooks but never drops them.
+	NotStarted bool
 	Error      string
 	RetryAfter time.Duration
 }
