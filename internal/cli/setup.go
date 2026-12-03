@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	kdb "github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/site"
 )
 
@@ -53,48 +54,63 @@ runs schema migrations, and creates an admin user — all in one command.`,
 }
 
 func runSetup(cmd *cobra.Command, args []string) error {
-	siteName := setupSiteName
-
-	slog.Info("starting setup", "site", siteName, "config", setupConfigPath)
-
+	slog.Info("starting setup", "site", setupSiteName, "config", setupConfigPath)
 	createInput, err := setupCreateInput()
 	if err != nil {
 		return err
 	}
+	result, err := setupSite(cmd.Context(), createInput, &configImport{path: setupConfigPath})
+	if err != nil {
+		return err
+	}
+	defer result.DB.Close()
+	printSetupComplete(setupSiteName, result.Config.DBName)
+	return nil
+}
+
+// setupSite plans config before anything exists, so a config that cannot
+// activate leaves no registry row and no database behind. It then creates the
+// site and applies config.
+func setupSite(ctx context.Context, createInput site.CreateSiteInput, config *configImport) (*site.CreateSiteResult, error) {
 	tenantConfig := createInput.ResolvedTenantConfig()
 	platformDriver := createInput.PlatformDBType
 	if platformDriver == "" {
 		platformDriver = tenantConfig.DBType
 	}
-	result, err := runSetupSiteCreation(cmd.Context(), tenantConfig, platformDriver, createInput.PlatformDBDSN, func() (*site.CreateSiteResult, error) {
+	if err := config.parse(); err != nil {
+		return nil, fmt.Errorf("importing config: %w", err)
+	}
+	if err := site.PlanNewSiteConfig(config.snapshot, kdb.Resolve(tenantConfig.DBType)); err != nil {
+		return nil, fmt.Errorf("planning config: %w", err)
+	}
+	result, err := runSetupSiteCreation(ctx, tenantConfig, platformDriver, createInput.PlatformDBDSN, func() (*site.CreateSiteResult, error) { //nolint:contextcheck // as before: an interrupt does not stop creation midway
 		return site.CreateSite(context.Background(), createInput)
 	})
 	if err != nil {
-		return fmt.Errorf("creating site: %w", err)
+		return nil, fmt.Errorf("creating site: %w", err)
 	}
-	defer result.DB.Close()
 	announceDirectoryRevision(platformDriver, createInput.PlatformDBDSN)
+	fmt.Printf("  ✓ Site %s created (database: %s)\n", createInput.Hostname, result.Config.DBName)
+	fmt.Printf("  ✓ Admin user: %s\n", createInput.AdminEmail)
 
-	fmt.Printf("  ✓ Site %s created (database: %s)\n", siteName, result.Config.DBName)
-	fmt.Printf("  ✓ Admin user: %s\n", setupAdminEmail)
-
-	// Import YAML config.
-	slog.Info("importing config", "path", setupConfigPath)
-	if err := runConfigImportForSiteContext(cmd.Context(), siteName, setupConfigPath, result.Config, result.SiteID); err != nil {
-		return fmt.Errorf("importing config: %w", err)
+	slog.Info("importing config", "path", config.path)
+	if err := importConfigForSite(ctx, createInput.Hostname, result.Config, result.SiteID, config); err != nil {
+		_ = result.DB.Close() // the import error is the one to report
+		return nil, fmt.Errorf("importing config: %w", err)
 	}
+	return result, nil
+}
 
+func printSetupComplete(siteName, dbName string) {
 	fmt.Println()
 	fmt.Println("┌─────────────────────────────────────────────────────┐")
 	fmt.Println("│            Kigae setup complete!                     │")
 	fmt.Printf("│  Site:     %-40s │\n", siteName)
-	fmt.Printf("│  Database: %-40s │\n", result.Config.DBName)
+	fmt.Printf("│  Database: %-40s │\n", dbName)
 	fmt.Printf("│  Admin:    %-40s │\n", setupAdminEmail)
 	fmt.Println("│                                                     │")
 	fmt.Println("│  Start: kora serve                              │")
 	fmt.Println("└─────────────────────────────────────────────────────┘")
-
-	return nil
 }
 
 // setupCreateInput builds the site creation request from the setup flags and

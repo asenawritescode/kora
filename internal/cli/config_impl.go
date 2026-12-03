@@ -186,11 +186,17 @@ func runConfigImport(ctx context.Context, siteName, path, dbName string) (return
 func loadMetricsAndDashboards(path string, doctypes []*doctype.DocType) (metricDefs, dashboardDefs []json.RawMessage, err error) {
 	return site.LoadPackMetricsAndDashboards(path, doctypes)
 }
-func runConfigImportForSiteContext(ctx context.Context, siteName, path string, siteCfg *site.Config, tenantID string) (returnErr error) { //nolint:contextcheck // tolerates a nil ctx from legacy callers
+func runConfigImportForSiteContext(ctx context.Context, siteName, path string, siteCfg *site.Config, tenantID string) error {
+	return importConfigForSite(ctx, siteName, siteCfg, tenantID, &configImport{path: path})
+}
+
+// importConfigForSite connects to the tenant, bootstraps its system tables,
+// parses in unless it is parsed already, and activates it.
+func importConfigForSite(ctx context.Context, siteName string, siteCfg *site.Config, tenantID string, in *configImport) (returnErr error) { //nolint:contextcheck // tolerates a nil ctx from legacy callers
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if siteName == "" || path == "" || siteCfg == nil || tenantID == "" {
+	if siteName == "" || in == nil || in.path == "" || siteCfg == nil || tenantID == "" {
 		return fmt.Errorf("config import requires site, path, tenant configuration, and tenant ID")
 	}
 	fmt.Printf("Import target: site=%s database=%s\n", siteName, siteCfg.DBName)
@@ -212,7 +218,34 @@ func runConfigImportForSiteContext(ctx context.Context, siteName, path string, s
 	if err = site.BootstrapSystemTables(context.Background(), db, kdb.Resolve(siteCfg.DBType)); err != nil {
 		return fmt.Errorf("bootstrapping: %w", err)
 	}
+	if err := in.parse(); err != nil {
+		return err
+	}
+	dialect := kdb.Resolve(siteCfg.DBType)
+	registry := doctype.NewRegistry()
+	if err := site.ImportConfigFromSnapshotContext(ctx, db, registry, siteCfg.DBName, siteName, tenantID, "Config import from "+in.path, in.snapshot, dialect, in.scripts); err != nil {
+		return fmt.Errorf("activating imported config: %w", err)
+	}
+	fmt.Println("Config imported successfully.")
+	return nil
+}
 
+// configImport is a config directory and, once parsed, its snapshot and
+// script bodies by hash.
+type configImport struct {
+	path     string
+	snapshot *doctype.ConfigSnapshot
+	scripts  map[string]string
+}
+
+// parse reads the whole directory before the first tenant-config write, so a
+// bad optional file cannot leave an import half-applied. It does nothing when
+// the directory is parsed already.
+func (in *configImport) parse() error {
+	if in.snapshot != nil {
+		return nil
+	}
+	path := in.path
 	// Parse DocType config files.
 	doctypes, err := doctype.ParseConfigTree(path)
 	if err != nil {
@@ -232,29 +265,9 @@ func runConfigImportForSiteContext(ctx context.Context, siteName, path string, s
 		fmt.Printf("Found %d permissions\n", len(permissions))
 	}
 
-	// Parse the entire config pack before the first tenant-config write. A bad
-	// optional file must not leave an import half-applied.
-	views, err := doctype.ParseViewsDirectory(path + "/views")
+	views, err := parseImportViews(path)
 	if err != nil {
-		return fmt.Errorf("parsing views: %w", err)
-	}
-	pageManifests, err := doctype.ParsePageManifestsDirectory(path + "/pages")
-	if err != nil {
-		return fmt.Errorf("parsing page manifests: %w", err)
-	}
-	viewNames := make(map[string]struct{}, len(views))
-	for _, view := range views {
-		if view != nil {
-			viewNames[strings.ToLower(strings.TrimSpace(view.Name))] = struct{}{}
-		}
-	}
-	for _, manifest := range pageManifests {
-		key := strings.ToLower(strings.TrimSpace(manifest.Metadata.Name))
-		if _, exists := viewNames[key]; exists {
-			return fmt.Errorf("page manifest %q duplicates a view name; define it in pages/ or views/, not both", manifest.Metadata.Name)
-		}
-		viewNames[key] = struct{}{}
-		views = append(views, manifest.ToView())
+		return err
 	}
 	if len(views) > 0 {
 		fmt.Printf("Found %d views\n", len(views))
@@ -268,13 +281,36 @@ func runConfigImportForSiteContext(ctx context.Context, siteName, path string, s
 	if err != nil {
 		return err
 	}
-	dialect := kdb.Resolve(siteCfg.DBType)
-	registry := doctype.NewRegistry()
-	if err := site.ImportConfigFromSnapshotContext(ctx, db, registry, siteCfg.DBName, siteName, tenantID, "Config import from "+path, snapshot, dialect, scriptBodies); err != nil {
-		return fmt.Errorf("activating imported config: %w", err)
-	}
-	fmt.Println("Config imported successfully.")
+	in.snapshot, in.scripts = snapshot, scriptBodies
 	return nil
+}
+
+// parseImportViews reads a directory's views/ and pages/; a page may not reuse
+// a view's name.
+func parseImportViews(path string) ([]*doctype.View, error) {
+	views, err := doctype.ParseViewsDirectory(path + "/views")
+	if err != nil {
+		return nil, fmt.Errorf("parsing views: %w", err)
+	}
+	pageManifests, err := doctype.ParsePageManifestsDirectory(path + "/pages")
+	if err != nil {
+		return nil, fmt.Errorf("parsing page manifests: %w", err)
+	}
+	viewNames := make(map[string]struct{}, len(views))
+	for _, view := range views {
+		if view != nil {
+			viewNames[strings.ToLower(strings.TrimSpace(view.Name))] = struct{}{}
+		}
+	}
+	for _, manifest := range pageManifests {
+		key := strings.ToLower(strings.TrimSpace(manifest.Metadata.Name))
+		if _, exists := viewNames[key]; exists {
+			return nil, fmt.Errorf("page manifest %q duplicates a view name; define it in pages/ or views/, not both", manifest.Metadata.Name)
+		}
+		viewNames[key] = struct{}{}
+		views = append(views, manifest.ToView())
+	}
+	return views, nil
 }
 
 // addImportDefinitions completes a directory import's snapshot with its workflow
