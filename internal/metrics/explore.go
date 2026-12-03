@@ -72,15 +72,15 @@ func exploreRecord(dt *doctype.DocType, links exploreLinks) contract.ExploreReco
 	}
 	for _, d := range f.Dimensions {
 		if fieldPath(d.Field).isLine() {
-			rec.Dimensions = append(rec.Dimensions, lineDimensions(dt, d.ColumnName(), links)...)
+			rec.Dimensions = append(rec.Dimensions, lineDimensions(dt, d, links)...)
 			continue
 		}
-		col := d.ColumnName()
-		fld := dt.GetField(col)
-		rec.Dimensions = append(rec.Dimensions, contract.ExploreDimension{Path: col, Label: fieldLabel(dt, col), Kind: kindOf(fld), Level: levelHeader})
+		col, field := d.ColumnName(), d.FieldName()
+		fld := dt.GetField(field)
+		rec.Dimensions = append(rec.Dimensions, contract.ExploreDimension{Path: col, Label: fieldLabel(dt, field), Kind: kindOf(fld), Level: levelHeader})
 		rec.Measures = append(rec.Measures, contract.ExploreMeasure{Key: "distinct:" + col, Agg: aggCountDistinct, Field: col,
-			Label: "Distinct " + fieldLabel(dt, col), Format: "number"})
-		rec.Dimensions = append(rec.Dimensions, withLevel(linkedDimensions(dt, col, col, links), levelHeader)...)
+			Label: "Distinct " + fieldLabel(dt, field), Format: "number"})
+		rec.Dimensions = append(rec.Dimensions, withLevel(linkedDimensions(dt, field, col, links), levelHeader)...)
 	}
 	if f.StatusField != "" {
 		rec.Dimensions = append(rec.Dimensions, contract.ExploreDimension{Path: doctype.StatusColumn, Label: "Status", Kind: "Select", Level: levelHeader})
@@ -88,21 +88,22 @@ func exploreRecord(dt *doctype.DocType, links exploreLinks) contract.ExploreReco
 	return rec
 }
 
-// lineDimensions lists a dimension of the child table named by facts lines, as lines.<col>, and the paths
+// lineDimensions lists a dimension of one of the model's child tables, as <table>.<column>, and the paths
 // through it. The child table's own fields are the source of its label and its links.
-func lineDimensions(dt *doctype.DocType, col string, links exploreLinks) []contract.ExploreDimension {
-	lf := dt.GetField(dt.Facts.Lines)
+func lineDimensions(dt *doctype.DocType, d doctype.FactDimension, links exploreLinks) []contract.ExploreDimension {
+	lf := dt.GetField(d.Table())
 	if lf == nil || links.models[lf.Options] == nil {
 		return nil
 	}
 	lines := links.models[lf.Options]
-	fld := lines.GetField(col)
+	field := d.FieldName()
+	fld := lines.GetField(field)
 	if fld == nil {
 		return nil
 	}
-	path := dt.Facts.Lines + "." + col
-	out := []contract.ExploreDimension{{Path: path, Label: fieldLabel(lines, col), Kind: kindOf(fld), Level: levelLine}}
-	return append(out, withLevel(linkedDimensions(lines, col, path, links), levelLine)...)
+	path := d.Table() + "." + d.ColumnName()
+	out := []contract.ExploreDimension{{Path: path, Label: fieldLabel(lines, field), Kind: kindOf(fld), Level: levelLine}}
+	return append(out, withLevel(linkedDimensions(lines, field, path, links), levelLine)...)
 }
 
 // Levels of a dimension or measure: a header is read from the record itself, a line from its child rows.
@@ -273,18 +274,30 @@ func (c Catalog) adHocMetric(a AdHoc) (Metric, error) {
 }
 
 // adHocFormat is how an unsaved measure's numbers display: a sum of a Currency field is money, everything
-// else a plain number. A line field is read from the child table named by facts lines.
+// else a plain number. A line measure's field is read from the child table its path names.
 func (c Catalog) adHocFormat(dt *doctype.DocType, a AdHoc) string {
 	if a.Agg != aggSum {
 		return "number"
 	}
 	fld := dt.GetField(a.Field)
-	if fld == nil && dt.Facts != nil && dt.Facts.Lines != "" {
-		if lf := dt.GetField(dt.Facts.Lines); lf != nil && c.Models[lf.Options] != nil {
-			fld = c.Models[lf.Options].GetField(a.Field)
+	if fld == nil && dt.Facts != nil {
+		if table := lineTable(dt.Facts, a.Field); table != "" {
+			if lf := dt.GetField(table); lf != nil && c.Models[lf.Options] != nil {
+				fld = c.Models[lf.Options].GetField(measureField(dt.Facts, a.Field))
+			}
 		}
 	}
 	return formatOf(fld)
+}
+
+// measureField is the field a measure column reads, without its table: the column itself when no measure has it.
+func measureField(f *doctype.FactModel, column string) string {
+	for _, m := range f.Measures {
+		if m.ColumnName() == column {
+			return m.Field[strings.LastIndex(m.Field, ".")+1:]
+		}
+	}
+	return column
 }
 
 // slug lowercases a name and turns every run of other characters into one underscore.

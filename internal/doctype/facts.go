@@ -38,9 +38,11 @@ type FactMeasure struct {
 }
 
 // FactDimension is a category a fact row can be grouped by. Field uses the same
-// record or "lines.name" form as FactMeasure.
+// record or "table.name" form as FactMeasure. Name renames its column, so fields of the
+// same name on two child tables can both be dimensions; empty means the field's name.
 type FactDimension struct {
 	Field string `yaml:"field" json:"field"`
+	Name  string `yaml:"name,omitempty" json:"name,omitempty"`
 }
 
 // FactColumnType is the logical type of a fact column; the builder maps it to SQL.
@@ -80,8 +82,43 @@ func (m FactMeasure) ColumnName() string {
 	return factPath(m.Field).leaf()
 }
 
-// ColumnName is the dimension's output column: the leaf of Field.
-func (d FactDimension) ColumnName() string { return factPath(d.Field).leaf() }
+// ColumnName is the dimension's output column: Name, or the leaf of Field.
+func (d FactDimension) ColumnName() string {
+	if d.Name != "" {
+		return d.Name
+	}
+	return d.FieldName()
+}
+
+// FieldName is the field the dimension reads: the leaf of Field, on the record or its child table.
+func (d FactDimension) FieldName() string { return factPath(d.Field).leaf() }
+
+// Table is the Table field of the child table a line dimension reads, or "" for a field of the record.
+func (d FactDimension) Table() string {
+	table, _, dotted := strings.Cut(d.Field, ".")
+	if !dotted {
+		return ""
+	}
+	return table
+}
+
+// Dimension finds the declared dimension whose column is column: on the record when table is "", or on the
+// child table of the Table field table.
+func (f *FactModel) Dimension(table, column string) (FactDimension, bool) {
+	if f == nil {
+		return FactDimension{}, false
+	}
+	for _, d := range f.Dimensions {
+		if d.Table() == table && d.ColumnName() == column {
+			return d, true
+		}
+	}
+	return FactDimension{}, false
+}
+
+// LineTableColumn is the fact column naming the child table of a line row that is not the one Lines
+// names. It is empty on header rows and on rows of that primary table, including rows written before it.
+const LineTableColumn = "line_table"
 
 // StatusColumn is the fact column that holds the value of the status field. On a model with a status field
 // it is also a dimension every query can group by, without a declared dimension.
@@ -158,7 +195,7 @@ func (c *factChecks) bad(field, message string) {
 var reservedFactColumns = map[string]bool{
 	"record_id": true, "line_id": true, "legal_entity": true, "owner": true, "business_date": true,
 	"occurred_at": true, StatusColumn: true, "source_sequence": true, "deleted": true,
-	"grain": true, "grain_value": true, "row_count": true,
+	"grain": true, "grain_value": true, "row_count": true, LineTableColumn: true,
 }
 
 // claim records a measure or dimension column name. A reserved name or a second claim is a problem.
@@ -176,7 +213,9 @@ func factColumnProblem(name string, seen map[string]bool) string {
 	case name == StatusColumn:
 		return fmt.Sprintf("facts column %q is reserved for the fact table; set status_field to the record's status field instead of declaring it", name)
 	case reservedFactColumns[name]:
-		return fmt.Sprintf("facts column %q is reserved for the fact table; rename the measure with name, or leave the field out", name)
+		return fmt.Sprintf("facts column %q is reserved for the fact table; rename it with name, or leave the field out", name)
+	case strings.ContainsAny(name, ". "):
+		return fmt.Sprintf("facts column %q must not contain a dot or a space; queries read a dot as a path", name)
 	case seen[name]:
 		return fmt.Sprintf("facts column %q is declared more than once", name)
 	}

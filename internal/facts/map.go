@@ -48,6 +48,7 @@ type Row struct {
 	Status         string
 	SourceSequence int64
 	Deleted        bool
+	LineTable      string // the Table field of a line row's child table, when it is not the one Lines names
 	Measures       map[string]decimal.Decimal
 	Dimensions     map[string]string
 }
@@ -138,6 +139,9 @@ func lineID(dt *doctype.DocType, ev Change, child map[string]any) (string, error
 // lineRow fills a copy of the header with one child line; header measures stay on the header.
 func lineRow(head Row, f *doctype.FactModel, rec map[string]any, child childLine, deleted bool) Row {
 	head.Deleted = deleted
+	if child.field != f.Lines {
+		head.LineTable = child.field
+	}
 	head.Measures = measureValues(f.Measures, nil, child)
 	head.Dimensions = dimensionValues(f.Dimensions, rec, child)
 	return head

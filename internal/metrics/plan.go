@@ -303,6 +303,9 @@ func (p plan) checkLineSplit() error {
 	if !p.hasLineDim() {
 		return nil
 	}
+	if _, err := p.lineDimTable(); err != nil {
+		return err
+	}
 	for _, s := range p.series {
 		if s.agg != aggSum {
 			continue
@@ -320,6 +323,22 @@ func (p plan) checkLineSplit() error {
 		}
 	}
 	return nil
+}
+
+// lineDimTable is the child table the plan's line dimensions read. Dimensions of two child tables are
+// refused: no line row carries both.
+func (p plan) lineDimTable() (string, error) {
+	table := ""
+	for _, dim := range p.dims {
+		switch {
+		case !dim.line:
+		case table == "":
+			table = dim.table
+		case dim.table != table:
+			return "", fmt.Errorf("%w: %s and %s are dimensions of different line tables", ErrMeasureNotOnLines, p.lineDimName(), dim.name)
+		}
+	}
+	return table, nil
 }
 
 // lineDimName is the first dimension of the plan that is on the child table.

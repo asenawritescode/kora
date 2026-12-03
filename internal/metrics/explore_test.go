@@ -133,6 +133,25 @@ func readAll(docs []*doctype.DocType) map[string]bool {
 }
 
 // A status field adds a Status dimension to the catalog, whether or not the record type declares measures.
+// TestExploreListsEveryLineTableDimension lists the dimensions of each line table as <table>.<column>,
+// labelled from its child table, with the paths a Link dimension opens.
+func TestExploreListsEveryLineTableDimension(t *testing.T) {
+	cat := totalFixture(t)
+	rec, ok := cat.ExploreRecord("Sale", map[string]bool{"Product": true})
+	if !ok {
+		t.Fatal("Sale is not explorable")
+	}
+	var paths []string
+	for _, d := range rec.Dimensions {
+		paths = append(paths, d.Path+"="+d.Label+"/"+d.Level)
+	}
+	want := "items.product=Product/line,items.product.product_name=Product name/line," +
+		"payments.paid_for=Product/line,payments.paid_for.product_name=Product name/line,status=Status/header"
+	if got := strings.Join(paths, ","); got != want {
+		t.Fatalf("dimensions = %s\nwant         %s", got, want)
+	}
+}
+
 func TestExploreCatalogOffersStatusWhenThereIsAStatusField(t *testing.T) {
 	cases := []struct {
 		name        string

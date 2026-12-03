@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/asenawritescode/kora/internal/db"
@@ -49,17 +50,13 @@ func (d dimension) lastAlias() string {
 }
 
 // factDimOf finds the fact dimension a requested name reads, and how many leading name segments name it.
-// "category" is a header dimension (one segment); "items.product" is a dimension of the child table named by
-// facts lines (two segments). The segments after those are a path through Link fields.
+// "category" is a header dimension (one segment); "items.product" is a dimension of the child table of a line
+// table of the model, by its column name (two segments). The segments after those are a path through Link fields.
 func factDimOf(f *doctype.FactModel, name string) (doctype.FactDimension, int, bool) {
 	parts := strings.Split(name, ".")
-	if f.Lines != "" && len(parts) >= 2 && parts[0] == f.Lines {
-		for _, d := range f.Dimensions {
-			if fieldPath(d.Field).isLine() && d.ColumnName() == parts[1] {
-				return d, 2, true
-			}
-		}
-		return doctype.FactDimension{}, 0, false
+	if len(parts) >= 2 && slices.Contains(f.LineFields(), parts[0]) {
+		d, ok := f.Dimension(parts[0], parts[1])
+		return d, 2, ok
 	}
 	for _, d := range f.Dimensions {
 		if d.ColumnName() == parts[0] {
@@ -90,7 +87,7 @@ func (p *plan) dimensionOf(cat Catalog, name string, index int) (dimension, erro
 			return dim, nil
 		}
 		if holder := p.holderOf(cat, fd); holder != nil {
-			if fld := holder.GetField(fd.ColumnName()); fld != nil {
+			if fld := holder.GetField(fd.FieldName()); fld != nil {
 				p.labelField(cat, &dim, fld)
 			}
 		}
@@ -121,10 +118,11 @@ func (p *plan) pathDimension(cat Catalog, dim dimension, fd doctype.FactDimensio
 	}
 	holder := p.holderOf(cat, fd)
 	if holder == nil {
-		return dimension{}, fmt.Errorf("dimension %q: lines table %q is not defined", dim.name, p.model.Facts.Lines)
+		return dimension{}, fmt.Errorf("dimension %q: lines table %q is not defined", dim.name, fd.Table())
 	}
 	dim.alias = fmt.Sprintf("_path%d", index)
-	links := append([]string{fd.ColumnName()}, rest[:len(rest)-1]...)
+	// The first link is the fact dimension: read as its field on holder, joined on its fact column.
+	links := append([]string{fd.FieldName()}, rest[:len(rest)-1]...)
 	cur, prev := holder, factAlias
 	for i, link := range links {
 		fld := cur.GetField(link)
@@ -135,7 +133,11 @@ func (p *plan) pathDimension(cat Catalog, dim dimension, fd doctype.FactDimensio
 		if err != nil {
 			return dimension{}, err
 		}
-		j := join{alias: fmt.Sprintf("_d%d_%d", index, i), prev: prev, field: link, model: target}
+		column := link
+		if i == 0 {
+			column = fd.ColumnName()
+		}
+		j := join{alias: fmt.Sprintf("_d%d_%d", index, i), prev: prev, field: column, model: target}
 		dim.joins = append(dim.joins, j)
 		cur, prev = target, j.alias
 	}

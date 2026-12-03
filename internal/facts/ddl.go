@@ -38,6 +38,8 @@ func createTable(dialect db.Dialect, table string, cols []doctype.FactColumn) []
 	for _, c := range fixedColumns {
 		defs = append(defs, columnDef(dialect, c.name, c.fieldtype))
 	}
+	// line_table is nullable, as on tables that gained it later: a writer that leaves it out stores NULL.
+	defs = append(defs, dialect.QuoteIdent(doctype.LineTableColumn)+" "+dialect.ColumnType(&doctype.Field{Fieldtype: "Data"}))
 	for _, c := range cols {
 		defs = append(defs, columnDef(dialect, c.Name, factFieldtype(c)))
 	}

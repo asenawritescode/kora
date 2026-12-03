@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/asenawritescode/kora/internal/db"
+	"github.com/asenawritescode/kora/internal/doctype"
 )
 
 // Table name prefixes of a fact model: _kora_fact_<model> and _kora_fact_summary_<model>.
@@ -160,9 +161,27 @@ func (p plan) factsPart(d db.Dialect, table string, lines bool, args *[]any) str
 	where := p.factsWhere(d, args)
 	if lines {
 		where = append(where, factAlias+"."+q("line_id")+" <> ''")
+		where = append(where, p.lineTableWhere(d, args)...)
 	}
 	from := q(table) + " AS " + factAlias + p.joinClauses(d)
 	return fmt.Sprintf("SELECT %s FROM %s WHERE %s", strings.Join(selects, ", "), from, strings.Join(where, " AND "))
+}
+
+// lineTableWhere keeps the line rows of the child table a line dimension reads, when the model has more
+// than one: the other tables' rows carry no value for it. Rows of the table facts lines names, and rows
+// written before the column existed, have an empty or NULL line_table.
+func (p plan) lineTableWhere(d db.Dialect, args *[]any) []string {
+	f := p.model.Facts
+	table, _ := p.lineDimTable()
+	if table == "" || len(f.LineFields()) < 2 {
+		return nil
+	}
+	col := factAlias + "." + d.QuoteIdent(doctype.LineTableColumn)
+	if table == f.Lines {
+		return []string{"(" + col + " IS NULL OR " + col + " = '')"}
+	}
+	*args = append(*args, table)
+	return []string{col + " = ?"}
 }
 
 // factsColumns lists the fact columns a fact part selects, each once: the fixed columns, the plain

@@ -270,3 +270,47 @@ func TestConfigPacksDeclareValidFacts(t *testing.T) {
 		})
 	}
 }
+
+// TestFactDimensionNames checks a dimension's column, field and table, and that two child tables' fields of
+// the same name can both be dimensions once one is renamed.
+func TestFactDimensionNames(t *testing.T) {
+	withPayments := func(dims ...FactDimension) []string {
+		dt, reg, f := factFixture()
+		dt.Fields = append(dt.Fields, Field{Fieldname: "payments", Fieldtype: "Table", Options: "Sale Payment"})
+		reg["Sale Payment"] = &DocType{Name: "Sale Payment", IsChildTable: true, Fields: []Field{{Fieldname: "item", Fieldtype: "Link", Options: "Item"}}}
+		f.Dimensions = append(f.Dimensions, dims...)
+		return factProblems(dt, reg, f)
+	}
+	tests := []struct {
+		name string
+		dims []FactDimension
+		want string // substring of a problem; "" means valid
+	}{
+		{"same field name on two tables collides", []FactDimension{{Field: "payments.item"}}, "declared more than once"},
+		{"a name keeps them apart", []FactDimension{{Field: "payments.item", Name: "paid_item"}}, ""},
+		{"a name cannot hold a dot", []FactDimension{{Field: "payments.item", Name: "paid.item"}}, "must not contain a dot"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			problems := strings.Join(withPayments(tc.dims...), "; ")
+			if (tc.want == "") != (problems == "") || !strings.Contains(problems, tc.want) {
+				t.Fatalf("problems = %q, want %q", problems, tc.want)
+			}
+		})
+	}
+	d := FactDimension{Field: "payments.item", Name: "paid_item"}
+	if d.ColumnName() != "paid_item" || d.FieldName() != "item" || d.Table() != "payments" {
+		t.Fatalf("dimension = %s %s %s", d.ColumnName(), d.FieldName(), d.Table())
+	}
+	_, _, f := factFixture()
+	f.Dimensions = append(f.Dimensions, d)
+	if got, ok := f.Dimension("payments", "paid_item"); !ok || got != d {
+		t.Fatalf("Dimension(payments, paid_item) = %+v, %v", got, ok)
+	}
+	if _, ok := f.Dimension("payments", "item"); ok {
+		t.Fatal("a renamed dimension was found by its field name")
+	}
+	if got, ok := f.Dimension("", "register"); !ok || got.Field != "register" {
+		t.Fatalf("Dimension(register) = %+v, %v", got, ok)
+	}
+}
