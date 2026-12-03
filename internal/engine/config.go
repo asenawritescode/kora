@@ -248,11 +248,7 @@ func newEngine(ctx context.Context, config Config, deps engineAssemblyDependenci
 	}
 	mailer := newProcessMailer(config.Common)
 	if shared.ScriptRunner != nil {
-		budget := config.ScriptBudget
-		if budget == (script.BudgetConfig{}) {
-			budget = script.DefaultBudgetConfig()
-		}
-		budgeted, budgetErr := script.NewBudgetedRunner(shared.ScriptRunner, budget)
+		budgeted, budgetErr := budgetScriptRunner(shared.ScriptRunner, config.ScriptBudget, config.Listener.WriteTimeout)
 		if budgetErr != nil {
 			return nil, fmt.Errorf("configure tenant script admission: %w", budgetErr)
 		}
@@ -457,4 +453,14 @@ func collectEngineMetrics(startup *ProcessStartupAssembly, resources *ProcessRes
 	metrics.HeapAllocBytes = memory.HeapAlloc
 	metrics.HeapSysBytes = memory.HeapSys
 	return metrics
+}
+
+// budgetScriptRunner wraps the process script runner in tenant admission. The
+// longest a script may run is derived from the HTTP write timeout.
+func budgetScriptRunner(base script.Runner, budget script.BudgetConfig, writeTimeout time.Duration) (*script.BudgetedRunner, error) {
+	if budget == (script.BudgetConfig{}) {
+		budget = script.DefaultBudgetConfig()
+	}
+	budget.MaxTimeout = script.TimeoutCeiling(writeTimeout)
+	return script.NewBudgetedRunner(base, budget)
 }

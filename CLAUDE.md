@@ -310,6 +310,7 @@ JavaScript runtime: QuickJS compiled to WebAssembly and run under wazero (defaul
 
 - **Script types**: Event hooks, custom API methods, scheduled scripts, and computed fields. Automations are defined and run by the Engine v2 workflow system; scripts are not workflow steps.
 - **Sandboxing**: Memory limits, CPU limits, timeout enforcement, no filesystem or network access
+- **Time limit**: each script runs for its own `timeout_ms` (default 5 s, `KORA_SCRIPT_TIMEOUT_MS`), up to a ceiling equal to the HTTP write timeout (`KORA_WRITE_TIMEOUT`, default 60 s) and never above 4 min. A script stopped at its limit fails with `script "<name>" stopped at its time limit of …`, naming the ceiling.
 - **Admin UI**: the script editor, test runner and console log viewer are in Studio (Settings → Scripts)
 
 #### Event Hooks
