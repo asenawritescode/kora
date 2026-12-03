@@ -117,7 +117,8 @@ func printSetupComplete(siteName, dbName string) {
 // the platform environment. The site is assigned to the deployment this Engine
 // serves, resolved by the same rule as kora serve, so a restart finds it in a
 // local cell instead of the legacy "default" one. Unset deployment settings
-// keep the legacy empty assignment, which a cell-less Engine serves.
+// keep the legacy empty assignment, which a cell-less Engine serves. The
+// database type is KORA_DB_TYPE, as for kora serve; unset keeps MySQL.
 func setupCreateInput() (site.CreateSiteInput, error) {
 	deploymentID, err := localDeploymentIDFromEnv()
 	if err != nil {
@@ -133,6 +134,7 @@ func setupCreateInput() (site.CreateSiteInput, error) {
 		DBPassword:         setupDBPass,
 		AdminEmail:         setupAdminEmail,
 		CloudSubjectID:     setupCloudSubjectID,
+		PlatformDBType:     os.Getenv("KORA_DB_TYPE"),
 		PlatformDBHost:     os.Getenv("KORA_DB_HOST"),
 		PlatformDBPort:     envIntDefault("KORA_DB_PORT", 0),
 		PlatformDBUser:     os.Getenv("KORA_DB_USER"),

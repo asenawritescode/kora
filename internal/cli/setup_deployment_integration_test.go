@@ -5,14 +5,12 @@ package cli
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
+	"github.com/spf13/cobra"
 
 	"github.com/asenawritescode/kora/internal/disposabledb"
 	"github.com/asenawritescode/kora/internal/ingress"
@@ -64,40 +62,25 @@ func TestLiveSetupAssignsServedDeployment(t *testing.T) {
 func runLiveSetupRegistryWrite(t *testing.T, driver, dsn string) []site.Descriptor {
 	t.Helper()
 	platform := disposabledb.Open(t, driver, dsn)
-	host, port, user, password := liveSetupServer(t, driver, platform.DSN)
 	stamp := time.Now().UnixNano()
 	tenantDB := fmt.Sprintf("kora_setup_cell_%d", stamp)
-	saved := []string{setupSiteName, setupDBName, setupAdminEmail, setupCloudSubjectID}
+	useLiveSetupCommand(t, driver, platform.DSN, fmt.Sprintf("setup-cell-%d.example.invalid", stamp), tenantDB)
 	t.Cleanup(func() {
-		setupSiteName, setupDBName, setupAdminEmail, setupCloudSubjectID = saved[0], saved[1], saved[2], saved[3]
-	})
-	setupSiteName = fmt.Sprintf("setup-cell-%d.example.invalid", stamp)
-	setupDBName, setupAdminEmail, setupCloudSubjectID = tenantDB, "owner@"+setupSiteName, "cloud-user-setup-cell"
-	t.Setenv("DB_DSN", platform.DSN)
-
-	input, err := setupCreateInput()
-	if err != nil {
-		t.Fatal("build setup input:", err)
-	}
-	input.DBType, input.PlatformDBType = driver, driver
-	input.DBHost, input.DBPort, input.DBUser, input.DBPassword = host, port, user, password
-	result, err := site.CreateSite(t.Context(), input)
-	t.Cleanup(func() {
-		if result != nil && result.DB != nil {
-			_ = result.DB.Close()
-		}
 		quoted := "`" + tenantDB + "`"
 		if driver == "postgres" {
 			quoted = `"` + tenantDB + `" WITH (FORCE)`
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		if _, dropErr := platform.DB.ExecContext(ctx, "DROP DATABASE IF EXISTS "+quoted); dropErr != nil {
 			t.Logf("drop disposable tenant database %s: %v", tenantDB, dropErr)
 		}
 	})
-	if err != nil {
-		t.Fatal("setup site creation:", err)
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	setupConfigPath = t.TempDir()
+	if err := runSetup(cmd, nil); err != nil {
+		t.Fatal("kora setup:", err)
 	}
 	descriptors, err := site.NewSQLSiteRegistry(platform.DB, driver).GetDirectoryDescriptors()
 	if err != nil {
@@ -106,30 +89,19 @@ func runLiveSetupRegistryWrite(t *testing.T, driver, dsn string) []site.Descript
 	return descriptors
 }
 
-func liveSetupServer(t *testing.T, driver, dsn string) (string, int, string, string) {
+// useLiveSetupCommand points the kora setup flags and platform environment at
+// a disposable server the way an operator would: the database type comes from
+// KORA_DB_TYPE and the server and credentials from DB_DSN.
+func useLiveSetupCommand(t *testing.T, driver, platformDSN, hostname, tenantDB string) {
 	t.Helper()
-	if driver == "mysql" {
-		parsed, err := mysql.ParseDSN(dsn)
-		if err != nil {
-			t.Fatal("parse MySQL DSN:", err)
-		}
-		host, rawPort, _ := strings.Cut(parsed.Addr, ":")
-		port, err := strconv.Atoi(rawPort)
-		if err != nil {
-			t.Fatal("parse MySQL port:", err)
-		}
-		return host, port, parsed.User, parsed.Passwd
+	saved := []string{setupSiteName, setupDBName, setupAdminEmail, setupCloudSubjectID, setupConfigPath}
+	t.Cleanup(func() {
+		setupSiteName, setupDBName, setupAdminEmail, setupCloudSubjectID, setupConfigPath = saved[0], saved[1], saved[2], saved[3], saved[4]
+	})
+	setupSiteName, setupDBName, setupAdminEmail, setupCloudSubjectID = hostname, tenantDB, "owner@"+hostname, "cloud-user-setup"
+	for _, key := range []string{"KORA_DB_HOST", "KORA_DB_PORT", "KORA_DB_USER", "KORA_DB_PASSWORD"} {
+		t.Setenv(key, "")
 	}
-	parsed, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal("parse PostgreSQL DSN:", err)
-	}
-	port := 5432
-	if parsed.Port() != "" {
-		if port, err = strconv.Atoi(parsed.Port()); err != nil {
-			t.Fatal("parse PostgreSQL port:", err)
-		}
-	}
-	password, _ := parsed.User.Password()
-	return parsed.Hostname(), port, parsed.User.Username(), password
+	t.Setenv("KORA_DB_TYPE", driver)
+	t.Setenv("DB_DSN", platformDSN)
 }

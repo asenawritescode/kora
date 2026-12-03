@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -88,21 +89,18 @@ func (in CreateSiteInput) ResolvedTenantConfig() *Config {
 
 // applyDefaults fills empty fields with platform config or hardcoded defaults.
 func (in *CreateSiteInput) applyDefaults() {
-	if in.PlatformDBDSN != "" {
-		if dsnCfg, err := mysql.ParseDSN(in.PlatformDBDSN); err == nil {
-			host, port := mysqlHostPort(dsnCfg.Addr)
-			if in.PlatformDBHost == "" && host != "" {
-				in.PlatformDBHost = host
-			}
-			if in.PlatformDBPort == 0 && port != 0 {
-				in.PlatformDBPort = port
-			}
-			if in.PlatformDBUser == "" && dsnCfg.User != "" {
-				in.PlatformDBUser = dsnCfg.User
-			}
-			if in.PlatformDBPassword == "" && dsnCfg.Passwd != "" {
-				in.PlatformDBPassword = dsnCfg.Passwd
-			}
+	if server, ok := platformServer(in.PlatformDBType, in.PlatformDBDSN); ok {
+		if in.PlatformDBHost == "" {
+			in.PlatformDBHost = server.DBHost
+		}
+		if in.PlatformDBPort == 0 {
+			in.PlatformDBPort = server.DBPort
+		}
+		if in.PlatformDBUser == "" {
+			in.PlatformDBUser = server.DBUser
+		}
+		if in.PlatformDBPassword == "" {
+			in.PlatformDBPassword = server.DBPassword
 		}
 	}
 	if in.DBType == "" {
@@ -156,6 +154,29 @@ func (in *CreateSiteInput) applyDefaults() {
 			in.ConfigDir = "."
 		}
 	}
+}
+
+// platformServer reads the server address and credentials from a platform
+// DSN: a PostgreSQL URL when dbType is postgres, otherwise a MySQL DSN.
+func platformServer(dbType, dsn string) (Config, bool) {
+	if dsn == "" {
+		return Config{}, false
+	}
+	if strings.EqualFold(dbType, "postgres") {
+		parsed, err := url.Parse(dsn)
+		if err != nil || parsed.User == nil {
+			return Config{}, false
+		}
+		port, _ := strconv.Atoi(parsed.Port()) // no port keeps the dialect default
+		password, _ := parsed.User.Password()
+		return Config{DBHost: parsed.Hostname(), DBPort: port, DBUser: parsed.User.Username(), DBPassword: password}, true
+	}
+	dsnCfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return Config{}, false
+	}
+	host, port := mysqlHostPort(dsnCfg.Addr)
+	return Config{DBHost: host, DBPort: port, DBUser: dsnCfg.User, DBPassword: dsnCfg.Passwd}, true
 }
 
 func mysqlHostPort(addr string) (string, int) {

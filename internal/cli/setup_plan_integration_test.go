@@ -28,15 +28,15 @@ type setupProbe struct {
 func newSetupProbe(t *testing.T, driver, dsn string) *setupProbe {
 	t.Helper()
 	platform := disposabledb.Open(t, driver, dsn)
-	host, port, user, password := liveSetupServer(t, driver, platform.DSN)
 	stamp := time.Now().UnixNano()
 	hostname := fmt.Sprintf("setup-undo-%d.example.invalid", stamp)
 	tenantDB := fmt.Sprintf("kora_setup_undo_%d", stamp)
-	p := &setupProbe{t: t, driver: driver, platform: platform.DB, input: site.CreateSiteInput{
-		Hostname: hostname, DBType: driver, DBHost: host, DBPort: port, DBName: tenantDB, DBUser: user, DBPassword: password,
-		AdminEmail: "owner@" + hostname, CloudSubjectID: "cloud-user-setup-undo",
-		PlatformDBType: driver, PlatformDBDSN: platform.DSN,
-	}}
+	useLiveSetupCommand(t, driver, platform.DSN, hostname, tenantDB)
+	input, err := setupCreateInput()
+	if err != nil {
+		t.Fatal("setup input:", err)
+	}
+	p := &setupProbe{t: t, driver: driver, platform: platform.DB, input: input}
 	t.Cleanup(func() { p.exec("DROP DATABASE IF EXISTS " + p.quotedTenant()) })
 	return p
 }
