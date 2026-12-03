@@ -26,51 +26,62 @@ type ChildParent struct {
 
 // ChildListQuery lists the rows of one child record type across the given parent tables.
 // Filters and OrderBy may name the child's fields, its system columns and the
-// parent, parentfield and parenttype columns.
+// parent, parentfield and parenttype columns. Search is the quick search of GetListWithScope.
 type ChildListQuery struct {
 	Parents []ChildParent
 	Filters string
+	Search  string
 	OrderBy string
 	Limit   int
 	Offset  int
 }
 
-// GetChildList returns the child rows of every parent table in q as one list. Child rows
-// live in one table per parent Table field, so the query is a UNION ALL of those tables.
-func (tx *TxManager) GetChildList(child *doctype.DocType, q ChildListQuery) ([]*doctype.Document, error) {
+// GetChildList returns one page of the child rows of every parent table in q, and the
+// number of rows on all pages. Child rows live in one table per parent Table field, so
+// the query is a UNION ALL of those tables.
+func (tx *TxManager) GetChildList(child *doctype.DocType, q ChildListQuery) ([]*doctype.Document, int, error) {
 	if len(q.Parents) == 0 {
-		return []*doctype.Document{}, nil
+		return []*doctype.Document{}, 0, nil
 	}
 	columns := childListColumns(child)
-	query, args, err := tx.childListSQL(child, columns, q)
+	countQuery, query, args, err := tx.childListSQL(child, columns, q)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	rows, err := tx.queryer().QueryContext(tx.queryContext(), db.Rebind(tx.Dialect, query), args...)
+	var total int
+	if err = tx.queryer().QueryRowContext(tx.queryContext(), db.Rebind(tx.Dialect, countQuery), args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("counting child rows: %w", err)
+	}
+	rows, err := tx.queryer().QueryContext(tx.queryContext(), db.Rebind(tx.Dialect, query), append(args, q.Limit, q.Offset)...)
 	if err != nil {
-		return nil, fmt.Errorf("querying child rows: %w", err)
+		return nil, 0, fmt.Errorf("querying child rows: %w", err)
 	}
 	defer rows.Close()
 	docs := make([]*doctype.Document, 0)
 	for rows.Next() {
 		doc, scanErr := scanChildListRow(rows, child, columns)
 		if scanErr != nil {
-			return nil, scanErr
+			return nil, 0, scanErr
 		}
 		docs = append(docs, doc)
 	}
-	return docs, rows.Err()
+	return docs, total, rows.Err()
 }
 
-// childListSQL builds the paged query over the union of the parents' child tables.
-func (tx *TxManager) childListSQL(child *doctype.DocType, columns []string, q ChildListQuery) (string, []any, error) {
+// childListSQL builds the count query and the paged query over the union of the parents'
+// child tables. Both take the returned args; the paged query then takes limit and offset.
+func (tx *TxManager) childListSQL(child *doctype.DocType, columns []string, q ChildListQuery) (string, string, []any, error) {
 	valid := filterValidColumns(child)
 	for _, col := range childLinkColumns {
 		valid[col] = true
 	}
 	where, whereArgs, err := childListWhere(q.Filters, valid)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
+	}
+	if search, searchArgs := tx.searchPredicate(child, q.Search); search != "" {
+		where += " AND " + search
+		whereArgs = append(whereArgs, searchArgs...)
 	}
 	orderBy := q.OrderBy
 	if strings.TrimSpace(orderBy) == "" {
@@ -78,7 +89,7 @@ func (tx *TxManager) childListSQL(child *doctype.DocType, columns []string, q Ch
 	}
 	safeOrderBy, err := validateOrderBy(orderBy, valid, tx.Dialect.QuoteIdent)
 	if err != nil {
-		return "", nil, fmt.Errorf("invalid order_by: %w", err)
+		return "", "", nil, fmt.Errorf("invalid order_by: %w", err)
 	}
 	quoted := make([]string, len(columns))
 	for i, col := range columns {
@@ -87,11 +98,12 @@ func (tx *TxManager) childListSQL(child *doctype.DocType, columns []string, q Ch
 	selected := strings.Join(quoted, ", ")
 	union, args, err := tx.childListUnion(selected, q.Parents)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
-	query := fmt.Sprintf("SELECT %s FROM (%s) %s WHERE %s ORDER BY %s LIMIT ? OFFSET ?",
-		selected, union, tx.Dialect.QuoteIdent("child_rows"), where, safeOrderBy)
-	return query, append(append(args, whereArgs...), q.Limit, q.Offset), nil
+	from := fmt.Sprintf("FROM (%s) %s WHERE %s", union, tx.Dialect.QuoteIdent("child_rows"), where)
+	count := "SELECT COUNT(*) " + from
+	query := fmt.Sprintf("SELECT %s %s ORDER BY %s LIMIT ? OFFSET ?", selected, from, safeOrderBy)
+	return count, query, append(args, whereArgs...), nil
 }
 
 // scanChildListRow reads one row of the child list into a document.

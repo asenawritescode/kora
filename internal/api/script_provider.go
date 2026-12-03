@@ -165,19 +165,12 @@ func (p *scriptProvider) GetList(doctypeName string, filters map[string]any, ord
 // A child row is visible exactly when its parent record is; parents the reader cannot read
 // are left out, and when none is readable the last refusal is returned.
 func (p *scriptProvider) getChildList(child *doctype.DocType, q orm.ChildListQuery) ([]map[string]any, error) {
-	var denied error
-	for _, use := range p.registry.ChildTableUses(child.Name) {
-		scope, err := p.authorizeRead(use.Parent)
-		if err != nil {
-			denied = err
-			continue
-		}
-		q.Parents = append(q.Parents, orm.ChildParent{DocType: use.Parent, Field: use.Field, Scope: scope})
+	parents, err := childListParents(p.registry, child, p.authorizeRead)
+	if err != nil {
+		return nil, err
 	}
-	if len(q.Parents) == 0 && denied != nil {
-		return nil, denied
-	}
-	docs, err := p.tx.GetChildList(child, q)
+	q.Parents = parents
+	docs, _, err := p.tx.GetChildList(child, q)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +178,7 @@ func (p *scriptProvider) getChildList(child *doctype.DocType, q orm.ChildListQue
 	for i, doc := range docs {
 		raw := doc.ToMap()
 		row := projectScriptReadDocument(child, p.registry, raw)
-		for _, key := range []string{"idx", "parent", "parentfield", "parenttype"} {
+		for _, key := range childLinkKeys {
 			row[key] = raw[key]
 		}
 		result[i] = row
