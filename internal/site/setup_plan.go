@@ -1,6 +1,8 @@
 package site
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 
 	sqlDialect "github.com/asenawritescode/kora/internal/db"
@@ -44,4 +46,32 @@ func checkSnapshotReferences(snapshot *doctype.ConfigSnapshot, live *doctype.Reg
 		return fmt.Errorf("configuration references are invalid: %s at %s targets %q: %s", findings[0].Code, findings[0].Path, findings[0].Target, findings[0].Message)
 	}
 	return nil
+}
+
+// UndoCreateSite removes what created reports this run created: the tenant
+// database and the registry row. A registry row found from an earlier run
+// keeps the site, and a database found from an earlier run is kept, so
+// nothing that existed before the run is removed. It closes created.DB.
+func UndoCreateSite(ctx context.Context, platformDB *sql.DB, platformDBType string, created *CreateSiteResult) error {
+	if created == nil || created.Config == nil || !created.CreatedRegistration {
+		return nil
+	}
+	cfg := created.Config
+	if !created.CreatedDatabase {
+		if created.DB != nil {
+			_ = created.DB.Close() // the run is being abandoned; a close error changes nothing
+		}
+		return removePlatformSiteRegistrationByID(platformDB, platformDBType, created.SiteID, cfg.Hostname)
+	}
+	// Mark the row deleting first: if the drop fails, serve's pending-deletion
+	// retry finishes it instead of serving a half-created site.
+	if _, err := NewSQLSiteRegistry(platformDB, platformDBType).SetStatusContext(ctx, created.SiteID, "deleting"); err != nil {
+		return fmt.Errorf("marking site for removal: %w", err)
+	}
+	return DeleteSite(DeleteSiteInput{
+		DB: created.DB, Dialect: sqlDialect.Resolve(cfg.DBType), Hostname: cfg.Hostname, SiteID: created.SiteID,
+		PlatformDB: platformDB, PlatformDBType: platformDBType,
+		DBType: cfg.DBType, DBName: cfg.DBName, DBHost: cfg.DBHost, DBPort: cfg.DBPort,
+		DBUser: cfg.DBUser, DBPassword: cfg.DBPassword, DBDSN: cfg.DSN(),
+	})
 }

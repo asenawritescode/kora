@@ -179,6 +179,10 @@ type CreateSiteResult struct {
 	Config   *Config
 	DB       *sql.DB
 	Registry *doctype.Registry
+	// CreatedRegistration and CreatedDatabase report what this call created
+	// rather than found from an earlier run, so a caller can undo only those.
+	CreatedRegistration bool
+	CreatedDatabase     bool
 }
 
 // CreateSite provisions a tenant while respecting the lifecycle owner's
@@ -217,34 +221,13 @@ func CreateSite(ctx context.Context, input CreateSiteInput) (*CreateSiteResult, 
 	// CLI setup commonly supplies only PlatformDBDSN. Open a short-lived
 	// platform connection for durable site discovery when no shared handle was
 	// provided, so sites created outside the console are loaded after restart.
-	var discoveredPlatformDB *sql.DB
 	if input.PlatformDB == nil && input.PlatformDBDSN != "" {
-		cfg := &Config{
-			DBType:     input.PlatformDBType,
-			DBHost:     input.PlatformDBHost,
-			DBPort:     input.PlatformDBPort,
-			DBUser:     input.PlatformDBUser,
-			DBPassword: input.PlatformDBPassword,
+		discovered, openErr := openPlatformDB(ctx, input)
+		if openErr != nil {
+			return nil, openErr
 		}
-		if cfg.DBType == "" {
-			cfg.DBType = input.DBType
-		}
-		if cfg.DBType == "" {
-			cfg.DBType = "mysql"
-		}
-		var err error
-		discoveredPlatformDB, err = dbaccess.Open(cfg.DBType, input.PlatformDBDSN)
-		if err == nil {
-			err = discoveredPlatformDB.PingContext(ctx)
-		}
-		if err != nil {
-			if discoveredPlatformDB != nil {
-				discoveredPlatformDB.Close()
-			}
-			return nil, fmt.Errorf("connecting to platform database: %w", err)
-		}
-		input.PlatformDB = discoveredPlatformDB
-		defer discoveredPlatformDB.Close()
+		input.PlatformDB = discovered
+		defer discovered.Close()
 	}
 	if input.PlatformDB == nil {
 		return nil, fmt.Errorf("durable platform site directory is required to create a site")
@@ -274,6 +257,11 @@ func CreateSite(ctx context.Context, input CreateSiteInput) (*CreateSiteResult, 
 		siteCfg.StorageBucket = BucketNameForSite(input.Hostname)
 	}
 
+	_, lookupErr := registeredSiteID(ctx, input.PlatformDB, input.PlatformDBType, input.Hostname)
+	if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+		return nil, fmt.Errorf("reading existing site registration: %w", lookupErr)
+	}
+	createdRegistration := lookupErr != nil
 	// Publish durable intent before creating tenant data. A retry can reuse this
 	// canonical identity after a crash between database creation and activation.
 	if err := ensurePlatformSiteRegistrationAssignmentContext(ctx, input.PlatformDB, input.PlatformDBType, siteCfg, "provisioning", input.RuntimeCellID, input.SiteID); err != nil {
@@ -288,7 +276,8 @@ func CreateSite(ctx context.Context, input CreateSiteInput) (*CreateSiteResult, 
 	}
 
 	// Step 1: Create database.
-	if err := CreateDatabaseContext(ctx, input, siteCfg); err != nil {
+	createdDatabase, err := CreateDatabaseContext(ctx, input, siteCfg)
+	if err != nil {
 		return nil, fmt.Errorf("creating database: %w", err)
 	}
 
@@ -373,11 +362,33 @@ func CreateSite(ctx context.Context, input CreateSiteInput) (*CreateSiteResult, 
 	registry.LoadFull(nil, nil, nil)
 
 	return &CreateSiteResult{
-		SiteID:   siteID,
-		Config:   siteCfg,
-		DB:       db,
-		Registry: registry,
+		SiteID:              siteID,
+		Config:              siteCfg,
+		DB:                  db,
+		Registry:            registry,
+		CreatedRegistration: createdRegistration,
+		CreatedDatabase:     createdDatabase,
 	}, nil
+}
+
+// openPlatformDB opens and pings the platform database named by input's DSN.
+func openPlatformDB(ctx context.Context, input CreateSiteInput) (*sql.DB, error) {
+	driver := input.PlatformDBType
+	if driver == "" {
+		driver = input.DBType
+	}
+	if driver == "" {
+		driver = "mysql"
+	}
+	platform, err := dbaccess.Open(driver, input.PlatformDBDSN)
+	if err != nil {
+		return nil, fmt.Errorf("connecting to platform database: %w", err)
+	}
+	if err := platform.PingContext(ctx); err != nil {
+		_ = platform.Close() // the ping error is the one to report
+		return nil, fmt.Errorf("connecting to platform database: %w", err)
+	}
+	return platform, nil
 }
 
 func registeredSiteID(ctx context.Context, platformDB *sql.DB, platformDBType, hostname string) (string, error) {
