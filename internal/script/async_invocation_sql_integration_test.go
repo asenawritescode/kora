@@ -5,6 +5,7 @@ package script
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -263,6 +264,126 @@ func TestAsyncHookClaimsRunInAppendOrderAcrossDialects(t *testing.T) {
 				}
 				if err := store.FinishAsyncHook(ctx, claim, AsyncHookOutcome{Success: true}); err != nil {
 					t.Fatal("finish hook:", err)
+				}
+			}
+			none("after every hook finished")
+		})
+	}
+}
+
+// TestAsyncHookClaimsOrderPerRecordAcrossDialects proves a record's retrying
+// hook holds back only that record's later hooks, and that the schema upgrade
+// adds the record key with a queued pre-upgrade hook keeping tenant-wide order.
+func TestAsyncHookClaimsOrderPerRecordAcrossDialects(t *testing.T) {
+	for _, tc := range []struct{ name, driver, env string }{
+		{name: "mysql", driver: "mysql", env: "KORA_ASYNC_HOOK_DISPOSABLE_MYSQL_DSN"},
+		{name: "postgres", driver: "postgres", env: "KORA_ASYNC_HOOK_DISPOSABLE_POSTGRES_DSN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if dsn == "" {
+				t.Skipf("set %s to a fresh disposable database", tc.env)
+			}
+			database, err := sql.Open(tc.driver, dsn)
+			if err != nil {
+				t.Fatal("open disposable database:", err)
+			}
+			t.Cleanup(func() { _ = database.Close() })
+			ctx := t.Context()
+			dialect := db.Resolve(tc.driver)
+			store := &Store{DB: database, Dialect: dialect}
+			// Start from the table as it was before record keys.
+			if _, dropErr := database.ExecContext(ctx, `DROP TABLE IF EXISTS _kora_script_invocation`); dropErr != nil {
+				t.Fatal(dropErr)
+			}
+			old, err := AsyncHookInvocationSchemaStatements(dialect)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, statement := range old {
+				if _, createErr := database.ExecContext(ctx, statement); createErr != nil {
+					t.Fatal("create pre-upgrade table:", createErr)
+				}
+			}
+			tenant := contract.TenantID("hook-record-" + contract.NewID())
+			appendHook := func(record string) AsyncHookInvocation {
+				t.Helper()
+				invocation := integrationHookInvocation(tenant, contract.OperationID(contract.NewOperationID()))
+				invocation.Document = []byte(`{"name":"` + record + `"}`)
+				tx, beginErr := database.BeginTx(ctx, nil)
+				if beginErr != nil {
+					t.Fatal(beginErr)
+				}
+				if appendErr := store.AppendAsyncHookTx(ctx, tx, invocation); appendErr != nil {
+					_ = tx.Rollback()
+					t.Fatal("append invocation:", appendErr)
+				}
+				if commitErr := tx.Commit(); commitErr != nil {
+					t.Fatal(commitErr)
+				}
+				return invocation
+			}
+			legacy := integrationHookInvocation(tenant, contract.OperationID(contract.NewOperationID()))
+			payload, err := json.Marshal(legacy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			insertLegacy := `INSERT INTO _kora_script_invocation (id, tenant_id, source_operation_id, sequence_no, status, payload_json, attempts, next_attempt_at, last_error, created_at, updated_at) VALUES (?, ?, ?, 1, 'pending', ?, 0, ` + store.currentTimestamp() + `, '', ` + store.currentTimestamp() + `, ` + store.currentTimestamp() + `)`
+			if _, err := database.ExecContext(ctx, db.Rebind(dialect, insertLegacy), "legacy-"+contract.NewID(), string(tenant), string(legacy.SourceOperation), string(payload)); err != nil {
+				t.Fatal("queue a pre-upgrade hook:", err)
+			}
+			for range 2 { // the upgrade is idempotent
+				if err := store.EnsureAsyncHookInvocationSchema(ctx); err != nil {
+					t.Fatal("upgrade lifecycle invocation schema:", err)
+				}
+			}
+			firstA, secondA, onlyB := appendHook("REC-A"), appendHook("REC-A"), appendHook("REC-B")
+			claimOf := func(owner string) AsyncHookClaim {
+				t.Helper()
+				claims, err := store.ClaimAsyncHooks(ctx, tenant, owner, MaxAsyncHookBatch, time.Minute)
+				if err != nil || len(claims) != 1 {
+					t.Fatalf("claim async hook = %d, %v; want one claim", len(claims), err)
+				}
+				return claims[0]
+			}
+			none := func(why string) {
+				t.Helper()
+				claims, err := store.ClaimAsyncHooks(ctx, tenant, "worker", MaxAsyncHookBatch, time.Minute)
+				if err != nil || len(claims) != 0 {
+					t.Fatalf("%s: claims = %d, %v; want none", why, len(claims), err)
+				}
+			}
+			pre := claimOf("worker")
+			if pre.Invocation.SourceOperation != legacy.SourceOperation {
+				t.Fatal("the pre-upgrade hook did not run first")
+			}
+			none("a running pre-upgrade hook holds back every record")
+			if err := store.FinishAsyncHook(ctx, pre, AsyncHookOutcome{Success: true}); err != nil {
+				t.Fatal(err)
+			}
+			a1 := claimOf("worker")
+			if a1.Invocation.SourceOperation != firstA.SourceOperation {
+				t.Fatal("record A's first hook is not claimed first")
+			}
+			if err := store.FinishAsyncHook(ctx, a1, AsyncHookOutcome{Error: "boom", Retry: true, RetryAfter: time.Minute}); err != nil {
+				t.Fatal(err)
+			}
+			b := claimOf("worker")
+			if b.Invocation.SourceOperation != onlyB.SourceOperation {
+				t.Fatalf("claimed %s while record A retries; want record B's hook, not A's second", b.Invocation.SourceOperation)
+			}
+			if err := store.FinishAsyncHook(ctx, b, AsyncHookOutcome{Success: true}); err != nil {
+				t.Fatal(err)
+			}
+			none("record A's second hook waits for its first")
+			integrationMakeDue(t, ctx, database, dialect, tenant, firstA.SourceOperation, firstA.Sequence)
+			for _, want := range []AsyncHookInvocation{firstA, secondA} {
+				claim := claimOf("worker")
+				if claim.Invocation.SourceOperation != want.SourceOperation {
+					t.Fatal("record A's hooks ran out of order")
+				}
+				if err := store.FinishAsyncHook(ctx, claim, AsyncHookOutcome{Success: true}); err != nil {
+					t.Fatal(err)
 				}
 			}
 			none("after every hook finished")

@@ -55,7 +55,67 @@ func (s *Store) EnsureAsyncHookInvocationSchema(ctx context.Context) error {
 			return fmt.Errorf("ensure async hook invocation schema: %w", err)
 		}
 	}
+	return s.ensureAsyncHookRecordKey(ctx)
+}
+
+// asyncHookOrderIndexes serve the per-record claim: the tenant's unfinished
+// hooks in append order, and the older unfinished hooks of one record.
+var asyncHookOrderIndexes = []string{
+	`idx_kora_script_invocation_order ON _kora_script_invocation (tenant_id, status, created_at, source_operation_id, sequence_no)`,
+	`idx_kora_script_invocation_record ON _kora_script_invocation (tenant_id, record_key, status, created_at)`,
+}
+
+// ensureAsyncHookRecordKey adds the record_key column and the ordering
+// indexes to a table created before them. Rows queued before have an empty
+// key; they keep the old tenant-wide order (see unfinishedAsyncHooks).
+func (s *Store) ensureAsyncHookRecordKey(ctx context.Context) error {
+	present, err := s.hasAsyncHookRecordKey(ctx)
+	if err != nil {
+		return err
+	}
+	if !present {
+		if _, err := s.DB.ExecContext(ctx, `ALTER TABLE _kora_script_invocation ADD COLUMN record_key CHAR(64) NOT NULL DEFAULT ''`); err != nil {
+			// Another process may have added it first.
+			if present, checkErr := s.hasAsyncHookRecordKey(ctx); checkErr != nil || !present {
+				return fmt.Errorf("add async hook record key: %w", err)
+			}
+		}
+	}
+	for _, index := range asyncHookOrderIndexes {
+		statement := "CREATE INDEX IF NOT EXISTS " + index
+		if s.Dialect.DriverName() == "mysql" {
+			statement = "CREATE INDEX " + index // MySQL has no IF NOT EXISTS for indexes
+		}
+		if _, err := s.DB.ExecContext(ctx, statement); err != nil && !s.Dialect.IsDuplicateIndex(err) {
+			return fmt.Errorf("ensure async hook ordering index: %w", err)
+		}
+	}
 	return nil
+}
+
+func (s *Store) hasAsyncHookRecordKey(ctx context.Context) (bool, error) {
+	query := `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '_kora_script_invocation' AND column_name = 'record_key'`
+	switch s.Dialect.DriverName() {
+	case "mysql":
+		query = `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '_kora_script_invocation' AND column_name = 'record_key'`
+	case "libsql":
+		query = `SELECT COUNT(*) FROM pragma_table_info('_kora_script_invocation') WHERE name = 'record_key'`
+	}
+	var count int
+	if err := s.DB.QueryRowContext(ctx, query).Scan(&count); err != nil {
+		return false, fmt.Errorf("inspect async hook record key: %w", err)
+	}
+	return count > 0, nil
+}
+
+// asyncHookRecordKey identifies the record a hook belongs to.
+func asyncHookRecordKey(invocation AsyncHookInvocation) string {
+	var document struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(invocation.Document, &document) // validated before; a nameless document keys by type alone
+	digest := sha256.Sum256([]byte(invocation.Doctype + "\x00" + document.Name))
+	return hex.EncodeToString(digest[:])
 }
 
 func (s *Store) AppendAsyncHookTx(ctx context.Context, tx *sql.Tx, invocation AsyncHookInvocation) error {
@@ -100,19 +160,18 @@ func (s *Store) AppendAsyncHookTx(ctx context.Context, tx *sql.Tx, invocation As
 	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", invocation.TenantID, invocation.SourceOperation, invocation.Sequence)))
 	id := hex.EncodeToString(digest[:])
 	stamp := s.currentTimestamp()
-	query := `INSERT INTO _kora_script_invocation (id, tenant_id, source_operation_id, sequence_no, status, payload_json, attempts, lease_owner, lease_fence, lease_until, external_effect_started, next_attempt_at, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, 0, NULL, 0, NULL, FALSE, ` + stamp + `, '', ` + s.statementTimestamp() + `, ` + stamp + `)`
-	if _, err := tx.ExecContext(ctx, db.Rebind(s.Dialect, query), id, string(invocation.TenantID), string(invocation.SourceOperation), invocation.Sequence, string(payload)); err != nil {
+	query := `INSERT INTO _kora_script_invocation (id, tenant_id, source_operation_id, sequence_no, record_key, status, payload_json, attempts, lease_owner, lease_fence, lease_until, external_effect_started, next_attempt_at, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, NULL, 0, NULL, FALSE, ` + stamp + `, '', ` + s.statementTimestamp() + `, ` + stamp + `)`
+	if _, err := tx.ExecContext(ctx, db.Rebind(s.Dialect, query), id, string(invocation.TenantID), string(invocation.SourceOperation), invocation.Sequence, asyncHookRecordKey(invocation), string(payload)); err != nil {
 		return fmt.Errorf("persist async hook invocation: %w", err)
 	}
 	return nil
 }
 
-// ClaimAsyncHooks claims the tenant's oldest unfinished lifecycle hook, so a
-// tenant's hooks run one at a time in the order they were appended (for one
-// record: its commit order). While that hook is running or waiting for a
-// retry, nothing is claimed. limit bounds how many rows one claim inspects
-// past hooks it finds exhausted or malformed and marks failed; at most one
-// hook is claimed.
+// ClaimAsyncHooks claims the oldest due hook that is the first unfinished
+// hook of its record, so each record's hooks run one at a time in the order
+// they were appended (its commit order). A record whose hook is running or
+// waiting for a retry holds back only that record's later hooks. limit bounds
+// how many records' first hooks one claim inspects; at most one is claimed.
 func (s *Store) ClaimAsyncHooks(ctx context.Context, tenant contract.TenantID, owner string, limit uint16, lease time.Duration) ([]AsyncHookClaim, error) {
 	if s == nil || s.DB == nil || s.Dialect == nil || ctx == nil || owner == "" || len(owner) > 160 || limit == 0 || limit > MaxAsyncHookBatch || lease <= 0 {
 		return nil, errors.New("async hook claim requires a bounded tenant, owner, limit and lease")
@@ -138,7 +197,7 @@ func (s *Store) ClaimAsyncHooks(ctx context.Context, tenant contract.TenantID, o
 	var claims []AsyncHookClaim
 	for _, item := range items {
 		if !item.due {
-			break // the head is running or waiting for its retry
+			continue // this record's first hook is running or waiting for its retry
 		}
 		claim, next, err := claimer.claim(ctx, item)
 		if err != nil {
@@ -165,11 +224,13 @@ type unfinishedHook struct {
 	due             bool
 }
 
-// unfinishedAsyncHooks reads the tenant's oldest pending or running hooks in
-// append order. A plain read: the fenced UPDATE of claimHead decides a race.
+// unfinishedAsyncHooks reads, in append order, the tenant's pending or running
+// hooks that have no older unfinished hook of the same record. A hook queued
+// before record keys existed (empty key) holds back every later hook, as the
+// tenant-wide order did. A plain read: the fenced claim UPDATE decides a race.
 func (s *Store) unfinishedAsyncHooks(ctx context.Context, tx *sql.Tx, tenant contract.TenantID, limit uint16) ([]unfinishedHook, error) {
 	stamp := s.currentTimestamp()
-	query := `SELECT id, payload_json, attempts, lease_fence, CASE WHEN (status = 'pending' AND next_attempt_at <= ` + stamp + `) OR (status = 'running' AND external_effect_started = FALSE AND lease_until <= ` + stamp + `) THEN 1 ELSE 0 END FROM _kora_script_invocation WHERE tenant_id = ? AND status IN ('pending', 'running') ORDER BY created_at, source_operation_id, sequence_no LIMIT ?`
+	query := `SELECT id, payload_json, attempts, lease_fence, CASE WHEN (status = 'pending' AND next_attempt_at <= ` + stamp + `) OR (status = 'running' AND external_effect_started = FALSE AND lease_until <= ` + stamp + `) THEN 1 ELSE 0 END FROM _kora_script_invocation i WHERE tenant_id = ? AND status IN ('pending', 'running') AND NOT EXISTS (SELECT 1 FROM _kora_script_invocation o WHERE o.tenant_id = i.tenant_id AND (o.record_key = i.record_key OR o.record_key = '') AND o.status IN ('pending', 'running') AND (o.created_at < i.created_at OR o.created_at = i.created_at AND (o.source_operation_id < i.source_operation_id OR o.source_operation_id = i.source_operation_id AND o.sequence_no < i.sequence_no))) ORDER BY created_at, source_operation_id, sequence_no LIMIT ?`
 	rows, err := tx.QueryContext(ctx, db.Rebind(s.Dialect, query), string(tenant), limit)
 	if err != nil {
 		return nil, fmt.Errorf("select unfinished async hooks: %w", err)

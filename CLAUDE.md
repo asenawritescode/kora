@@ -332,7 +332,7 @@ Scripts can hook into document lifecycle events:
 
 Hooks receive the document as context and can modify it, validate it, or perform side effects.
 
-`after_insert`, `after_save` and `after_delete` run after the response, from a durable queue (`_kora_script_invocation`) written in the record's own transaction, so a committed save never loses its hooks. A tenant's queued hooks run one at a time in the order they were queued (for one record: its commit order); a hook that is running or waiting to retry holds back the later ones. A failing hook is retried up to 5 times with backoff and then marked `failed`; a hook that could not start because the tenant's script slots were busy is retried without using an attempt.
+`after_insert`, `after_save` and `after_delete` run after the response, from a durable queue (`_kora_script_invocation`) written in the record's own transaction, so a committed save never loses its hooks. Each record's hooks run one at a time in the order they were queued (its commit order); a hook that is running or waiting to retry holds back only that record's later hooks, not other records'. A failing hook is retried up to 5 times with backoff and then marked `failed`; a hook that could not start because the tenant's script slots were busy is retried without using an attempt.
 
 #### Custom API Methods
 
