@@ -33,23 +33,92 @@ func (a *retryAsyncHookAdmission) Acquire(context.Context) (func(), error) {
 	return func() { a.releases++ }, nil
 }
 
-func TestAsyncHookQueueReportsFullAndClosedWithoutBlocking(t *testing.T) {
-	sink := testAsyncHookSink(1, 1<<20, 1<<20)
-	if err := sink.Enqueue(context.Background(), orm.AsyncHookRequest{}); err != nil {
-		t.Fatal("first enqueue:", err)
+// TestAsyncHookQueueFullWaitsInsteadOfDropping fills the queue by count or by
+// bytes, then checks how a waiting Enqueue ends.
+func TestAsyncHookQueueFullWaitsInsteadOfDropping(t *testing.T) {
+	req := orm.AsyncHookRequest{}
+	size, err := estimateHookPayloadBytes(reflect.ValueOf(req), 4096, 0)
+	if err != nil {
+		t.Fatal("estimate empty request:", err)
 	}
-	if err := sink.Enqueue(context.Background(), orm.AsyncHookRequest{}); !errors.Is(err, errAsyncHookQueueFull) {
-		t.Fatalf("full queue error = %v, want queue-full error", err)
+	tests := []struct {
+		name    string
+		sink    *asyncHookQueueSink
+		resolve func(*asyncHookQueueSink, context.CancelFunc)
+		wantErr error
+	}{
+		{name: "count limit, consumer frees a slot", sink: testAsyncHookSink(1, 1<<20, 1<<20), resolve: consumeOne},
+		{name: "byte limit, consumer frees bytes", sink: testAsyncHookSink(8, size*2-1, size), resolve: consumeOne},
+		{name: "queue closes for shutdown", sink: testAsyncHookSink(1, 1<<20, 1<<20),
+			resolve: func(q *asyncHookQueueSink, _ context.CancelFunc) { q.Close() }, wantErr: errAsyncHookQueueClosed},
+		{name: "caller gives up", sink: testAsyncHookSink(1, 1<<20, 1<<20),
+			resolve: func(_ *asyncHookQueueSink, cancel context.CancelFunc) { cancel() }, wantErr: context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.sink.Enqueue(context.Background(), req); err != nil {
+				t.Fatal("first enqueue:", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- tt.sink.Enqueue(ctx, req) }()
+			select {
+			case err := <-result:
+				t.Fatalf("enqueue on a full queue returned %v instead of waiting", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+			tt.resolve(tt.sink, cancel)
+			select {
+			case err := <-result:
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("waiting enqueue error = %v, want %v", err, tt.wantErr)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("waiting enqueue did not finish")
+			}
+			if got := tt.sink.Snapshot().RejectedItems; (got != 0) != (tt.wantErr != nil) {
+				t.Fatalf("rejected items = %d, want rejection %t", got, tt.wantErr != nil)
+			}
+		})
+	}
+}
+
+func consumeOne(q *asyncHookQueueSink, _ context.CancelFunc) {
+	item := <-q.queue
+	q.releaseBytes(item.bytes)
+}
+
+// TestAsyncHookQueueBurstKeepsEveryHookInOrder sends a burst ten times larger
+// than the queue for one record and expects every hook, in order.
+func TestAsyncHookQueueBurstKeepsEveryHookInOrder(t *testing.T) {
+	const burst = 50
+	sink := testAsyncHookSink(burst/10, 1<<20, 1<<20)
+	received := make(chan int, burst)
+	go func() {
+		for item := range sink.queue {
+			time.Sleep(time.Millisecond)
+			sink.releaseBytes(item.bytes)
+			received <- item.request.Doc["seq"].(int)
+		}
+		close(received)
+	}()
+	for seq := range burst {
+		req := orm.AsyncHookRequest{Doctype: "Task", Doc: map[string]any{"name": "TASK-1", "seq": seq}}
+		if err := sink.Enqueue(context.Background(), req); err != nil {
+			t.Fatalf("enqueue %d: %v", seq, err)
+		}
 	}
 	sink.Close()
-	if err := sink.Enqueue(context.Background(), orm.AsyncHookRequest{}); !errors.Is(err, errAsyncHookQueueClosed) {
-		t.Fatalf("enqueue after close error = %v, want queue-closed error", err)
+	next := 0
+	for seq := range received {
+		if seq != next {
+			t.Fatalf("hook %d ran in position %d", seq, next)
+		}
+		next++
 	}
-	if _, ok := <-sink.queue; !ok {
-		t.Fatal("queue did not preserve its accepted item for draining")
-	}
-	if _, ok := <-sink.queue; ok {
-		t.Fatal("queue should be closed after accepted items drain")
+	if next != burst {
+		t.Fatalf("ran %d hooks, want %d", next, burst)
 	}
 }
 
@@ -86,24 +155,16 @@ func TestAsyncHookQueueBoundsPayloadAndAggregateBytes(t *testing.T) {
 	if err := sink.Enqueue(context.Background(), req); err != nil {
 		t.Fatal("first bounded enqueue:", err)
 	}
-	if err := sink.Enqueue(context.Background(), req); !errors.Is(err, errAsyncHookQueueFull) {
-		t.Fatalf("aggregate byte limit error = %v", err)
+	if err := sink.Enqueue(context.Background(), large); !errors.Is(err, ErrAsyncHookPayloadSize) {
+		t.Fatalf("oversized payload error = %v", err)
 	}
 	if got := sink.Snapshot(); got.QueuedBytes != size || got.QueuedItems != 1 || got.RejectedItems == 0 {
-		t.Fatalf("snapshot after rejection = %+v", got)
-	}
-	item := <-sink.queue
-	sink.releaseBytes(item.bytes)
-	if err := sink.Enqueue(context.Background(), req); err != nil {
-		t.Fatalf("enqueue after releasing capacity: %v", err)
+		t.Fatalf("snapshot after oversized rejection = %+v", got)
 	}
 }
 
 func testAsyncHookSink(count int, queuedBytes, eventBytes uint64) *asyncHookQueueSink {
-	return &asyncHookQueueSink{
-		queue: make(chan asyncHookQueueItem, count), maxQueuedBytes: queuedBytes,
-		maxEventBytes: eventBytes,
-	}
+	return newAsyncHookQueueSink(count, queuedBytes, eventBytes)
 }
 
 func TestStartAsyncHookWorkerRejectsUnboundedConfiguration(t *testing.T) {

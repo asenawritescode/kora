@@ -17,7 +17,8 @@ import (
 )
 
 // hookEnqueueFailed counts async after_* hooks that could not be handed to the
-// worker sink. Phase 1 requires async work to fail observably.
+// worker sink: an oversized payload or a queue closed for shutdown. A full
+// queue is not a failure; the sink waits for space.
 var hookEnqueueFailed atomic.Int64
 
 const maxModuleValidationExtensionTime = 2 * time.Second
@@ -263,14 +264,16 @@ func (tx *TxManager) runHooks(dt *doctype.DocType, event script.Event, doc *doct
 			if tx.Execution.Valid() {
 				hookRoles = append([]string(nil), tx.Execution.Actor().Roles...)
 			}
-			if err := tx.AsyncHookSink.Enqueue(ctx, AsyncHookRequest{
+			// The record is committed, so its hook is owed even if the request
+			// ends while a full queue makes Enqueue wait for space.
+			if err := tx.AsyncHookSink.Enqueue(context.WithoutCancel(ctx), AsyncHookRequest{
 				Doctype: dt.Name, Event: event, Doc: docMap, OldDoc: oldDocMap, Rec: rec,
 				User: tx.CurrentUser, UserRole: tx.CurrentUserRole, UserRoles: hookRoles, Site: tx.SiteName,
 				Execution:       tx.Execution,
 				SkipHookScripts: append(append([]string(nil), tx.SkipHookScripts...), rec.Name),
 			}); err != nil {
 				hookEnqueueFailed.Add(1)
-				slog.Warn("async hook enqueue failed", "script", rec.Name, "event", event, "failed_total", hookEnqueueFailed.Load(), "error", err)
+				slog.Error("async hook enqueue failed", "script", rec.Name, "event", event, "failed_total", hookEnqueueFailed.Load(), "error", err)
 			}
 			continue
 		}

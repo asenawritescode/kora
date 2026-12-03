@@ -334,6 +334,8 @@ Hooks receive the document as context and can modify it, validate it, or perform
 
 `after_insert`, `after_save` and `after_delete` run after the response, from a durable queue (`_kora_script_invocation`) written in the record's own transaction, so a committed save never loses its hooks. Each record's hooks run one at a time in the order they were queued (its commit order); a hook that is running or waiting to retry holds back only that record's later hooks, not other records'. A failing hook is retried up to 5 times with backoff and then marked `failed`; a hook that could not start because the tenant's script slots were busy is retried without using an attempt.
 
+Without durable hook storage (a transaction with no `_kora_script_invocation` store, which the tenant runtime always wires when scripts are enabled), after hooks go to the process-local in-memory queue (`internal/engine/async_hooks.go`). It has one consumer, so hooks run one at a time in the order they were queued; hooks two concurrent requests queue for the same record follow enqueue order, not commit order. When it is full (count or bytes), the post-commit caller waits for space instead of dropping the hook, and the request ending does not cancel that wait. A hook is lost only on an oversized payload or a queue closed for shutdown (and anything still queued when the drain times out); each is logged at error level and counted in `async_hook_enqueue_failed`.
+
 #### Custom API Methods
 
 Register custom REST endpoints implemented in JavaScript. Accessed at `/api/v1/x/:site/:method_name`. Useful for custom business logic, integrations, and specialized queries.
