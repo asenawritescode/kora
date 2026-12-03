@@ -32,7 +32,7 @@ func derivePrefix(name string) string {
 }
 
 func (tx *TxManager) tableName(dt *doctype.DocType) string {
-	return quoteTableName(tx.Dialect, dt.RawTableName())
+	return quoteIdent(tx.Dialect, dt.RawTableName())
 }
 
 // configuredSearchFieldNames returns configured fields in declaration order.
@@ -69,14 +69,25 @@ func configuredSearchFieldNames(d *doctype.DocType) []string {
 }
 
 func (tx *TxManager) childTableName(dt *doctype.DocType, field string) string {
-	return quoteTableName(tx.Dialect, dt.RawChildTableName(field))
+	return quoteIdent(tx.Dialect, dt.RawChildTableName(field))
 }
 
-func quoteTableName(dialect db.QueryDialect, name string) string {
+// quoteIdent quotes a table or column name, so a name that is a reserved word
+// (show, group, order) is still an identifier.
+func quoteIdent(dialect db.QueryDialect, name string) string {
 	if identifiers, ok := dialect.(interface{ QuoteIdent(string) string }); ok {
 		return identifiers.QuoteIdent(name)
 	}
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+// quotedColumns is a comma-separated column list with every name quoted.
+func quotedColumns(dialect db.QueryDialect, names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = quoteIdent(dialect, name)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // DerivePrefix returns the stable prefix used by generated document names.
@@ -416,7 +427,7 @@ func (tx *TxManager) InsertInTx(dbTx *sql.Tx, dt *doctype.DocType, doc *doctype.
 	query := fmt.Sprintf(
 		"INSERT INTO %s (%s) VALUES (%s)",
 		tx.tableName(dt),
-		strings.Join(columns, ", "),
+		quotedColumns(tx.Dialect, columns),
 		strings.Join(placeholders, ", "),
 	)
 
@@ -558,7 +569,7 @@ func (tx *TxManager) linkedValue(ex db.Queryer, targetDT *doctype.DocType, targe
 	where := "name = ?"
 	args := []any{linkValue}
 	if targetDT.TitleField != "" && targetDT.GetField(targetDT.TitleField) != nil {
-		where += " OR " + targetDT.TitleField + " = ?"
+		where += " OR " + tx.Dialect.QuoteIdent(targetDT.TitleField) + " = ?"
 		args = append(args, linkValue)
 	}
 	if targetDT.BusinessScopePolicy == contract.ScopeEntityOwned {
@@ -568,7 +579,7 @@ func (tx *TxManager) linkedValue(ex db.Queryer, targetDT *doctype.DocType, targe
 		where = "(" + where + ") AND " + tx.Dialect.QuoteIdent(targetDT.BusinessScopeField) + " = ?"
 		args = append(args, tx.BusinessScope.LegalEntityID)
 	}
-	query := fmt.Sprintf("SELECT %s FROM %s WHERE %s LIMIT 1", targetField, tx.tableName(targetDT), where)
+	query := fmt.Sprintf("SELECT %s FROM %s WHERE %s LIMIT 1", tx.Dialect.QuoteIdent(targetField), tx.tableName(targetDT), where)
 	var value any
 	if err := ex.QueryRow(db.Rebind(tx.Dialect, query), args...).Scan(&value); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -626,7 +637,7 @@ func updateDerivedFieldsExec(ex db.Queryer, dt *doctype.DocType, doc *doctype.Do
 			return err
 		}
 		if val != nil {
-			setClauses = append(setClauses, fmt.Sprintf("%s = ?", f.Fieldname))
+			setClauses = append(setClauses, fmt.Sprintf("%s = ?", quoteIdent(dialect, f.Fieldname)))
 			values = append(values, val)
 		}
 	}
@@ -637,7 +648,7 @@ func updateDerivedFieldsExec(ex db.Queryer, dt *doctype.DocType, doc *doctype.Do
 
 	values = append(values, doc.Name)
 	query := fmt.Sprintf("UPDATE %s SET %s WHERE name = ?",
-		quoteTableName(dialect, dt.RawTableName()),
+		quoteIdent(dialect, dt.RawTableName()),
 		strings.Join(setClauses, ", "),
 	)
 
@@ -697,7 +708,7 @@ func (tx *TxManager) SaveInTxWithScope(dbTx *sql.Tx, dt *doctype.DocType, doc *d
 		if normalized, err := normalizeSQLValue(f, newVal); err != nil {
 			return fmt.Errorf("field %s: %w", f.Fieldname, err)
 		} else {
-			setClauses = append(setClauses, fmt.Sprintf("%s = ?", f.Fieldname))
+			setClauses = append(setClauses, fmt.Sprintf("%s = ?", tx.Dialect.QuoteIdent(f.Fieldname)))
 			values = append(values, normalized)
 		}
 	}
@@ -883,7 +894,7 @@ func (tx *TxManager) GetDocWithScope(dt *doctype.DocType, name string, scope pol
 
 	query := fmt.Sprintf(
 		"SELECT %s FROM %s WHERE %s",
-		strings.Join(cols, ", "),
+		quotedColumns(tx.Dialect, cols),
 		tx.tableName(dt),
 		where,
 	)
@@ -1013,7 +1024,7 @@ func (tx *TxManager) GetListWithScope(dt *doctype.DocType, filters string, order
 		if err := fs.ValidateFields(dt); err != nil {
 			return nil, 0, fmt.Errorf("invalid filter: %w", err)
 		}
-		where, whereArgs, err = fs.ToSQL()
+		where, whereArgs, err = fs.ToSQL(tx.Dialect.QuoteIdent)
 		if err != nil {
 			return nil, 0, fmt.Errorf("building filter SQL: %w", err)
 		}

@@ -50,7 +50,7 @@ func TestPopulateLinkedFieldsCopiesOnlyWhenNeeded(t *testing.T) {
 			reg.Register(product)
 			reg.Register(order)
 			if c.wantLookup {
-				mock.ExpectQuery(`SELECT price FROM .* WHERE name = \? OR code = \? LIMIT 1`).
+				mock.ExpectQuery("SELECT `price` FROM .* WHERE name = \\? OR `code` = \\? LIMIT 1").
 					WithArgs("CAKE-001", "CAKE-001").
 					WillReturnRows(sqlmock.NewRows([]string{"price"}).AddRow(125.5))
 			}

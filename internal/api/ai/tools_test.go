@@ -270,7 +270,7 @@ func TestAIAssigneeReadsUseVerifiedUserScope(t *testing.T) {
 	defer database.Close()
 	tx := &orm.TxManager{DB: database, Dialect: db.Resolve("mysql"), Context: context.Background()}
 	alice := testAIExecution(t, "tenant-a", "alice", []string{"Assignee"})
-	mock.ExpectQuery("SELECT title, assigned_to, name, owner, creation, modified, modified_by, doc_status, revision FROM .* WHERE name = \\? AND \\(`assigned_to` = \\?\\)").
+	mock.ExpectQuery("SELECT `title`, `assigned_to`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM .* WHERE name = \\? AND \\(`assigned_to` = \\?\\)").
 		WithArgs("TASK-1", "alice").
 		WillReturnRows(sqlmock.NewRows([]string{"title", "assigned_to", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).
 			AddRow("Call customer", "alice", "TASK-1", "creator", nil, nil, nil, 0, 1))

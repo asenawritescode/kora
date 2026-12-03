@@ -34,7 +34,7 @@ func (tx *TxManager) MatchingNamesLocked(dt *doctype.DocType, filters string, sc
 		if err := fs.ValidateFields(dt); err != nil {
 			return nil, fmt.Errorf("invalid filter: %w", err)
 		}
-		if where, args, err = fs.ToSQL(); err != nil {
+		if where, args, err = fs.ToSQL(tx.Dialect.QuoteIdent); err != nil {
 			return nil, fmt.Errorf("building filter SQL: %w", err)
 		}
 	}

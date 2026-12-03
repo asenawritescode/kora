@@ -592,7 +592,7 @@ func TestRealtimeOwnerScopeMatchesLocalAndNATSAuthorization(t *testing.T) {
 	}
 	defer mockDB.Close()
 	h := NewHandler(reg, &orm.TxManager{DB: mockDB, Dialect: db.Resolve("mysql")})
-	query := "SELECT amount, name, owner, creation, modified, modified_by, doc_status, revision FROM .* WHERE name = \\? AND owner = \\?"
+	query := "SELECT `amount`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM .* WHERE name = \\? AND owner = \\?"
 
 	for _, tc := range []struct {
 		user      string
@@ -643,7 +643,7 @@ func TestRealtimeAssignmentScopeUsesCurrentRecordForLocalAndReplay(t *testing.T)
 	}
 	defer database.Close()
 	handler := NewHandler(registry, &orm.TxManager{DB: database, Dialect: db.Resolve("mysql")})
-	query := "SELECT title, assigned_to, name, owner, creation, modified, modified_by, doc_status, revision FROM .* WHERE name = \\? AND \\(`assigned_to` = \\?\\)"
+	query := "SELECT `title`, `assigned_to`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM .* WHERE name = \\? AND \\(`assigned_to` = \\?\\)"
 	for _, tc := range []struct {
 		user  string
 		allow bool
@@ -695,7 +695,7 @@ func TestRealtimeExactOwnerGrantMatchesLocalAndNATSAuthorization(t *testing.T) {
 	c.Set("user", "forged-user@example.test")
 	c.Set("user_roles", []string{doctype.AdminRole})
 	c.Set("policy_execution", execution)
-	query := "SELECT amount, name, owner, creation, modified, modified_by, doc_status, revision FROM .* WHERE name = \\? AND owner = \\?"
+	query := "SELECT `amount`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM .* WHERE name = \\? AND owner = \\?"
 	for range 2 {
 		mock.ExpectQuery(query).WithArgs("INV-1", "extension:invoice-reader").WillReturnRows(
 			sqlmock.NewRows([]string{"amount", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).AddRow("125", "INV-1", "extension:invoice-reader", nil, nil, nil, 0, 1))

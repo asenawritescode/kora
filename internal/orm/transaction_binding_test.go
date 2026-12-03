@@ -26,7 +26,7 @@ func TestGetDocUsesBoundTransactionInsteadOfAcquiringAnotherConnection(t *testin
 	defer tx.Rollback()
 
 	created := time.Date(2026, 10, 14, 8, 0, 0, 0, time.UTC)
-	mock.ExpectQuery(`SELECT title, name, owner, creation, modified, modified_by, doc_status, revision FROM .* WHERE name = \?`).
+	mock.ExpectQuery("SELECT `title`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM .* WHERE name = \\?").
 		WithArgs("TASK-0001").
 		WillReturnRows(sqlmock.NewRows([]string{"title", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).
 			AddRow("Bound", "TASK-0001", "user-1", created, created, "user-1", 0, 3))
@@ -57,7 +57,7 @@ func TestGetDocWithScopeCombinesOwnerAndAssignedUserSafely(t *testing.T) {
 	}
 	defer database.Close()
 	created := time.Date(2026, 10, 18, 8, 0, 0, 0, time.UTC)
-	mock.ExpectQuery("SELECT title, assigned_to, name, owner, creation, modified, modified_by, doc_status, revision FROM .* WHERE name = \\? AND \\(owner = \\? OR `assigned_to` = \\?\\)").
+	mock.ExpectQuery("SELECT `title`, `assigned_to`, `name`, `owner`, `creation`, `modified`, `modified_by`, `doc_status`, `revision` FROM .* WHERE name = \\? AND \\(owner = \\? OR `assigned_to` = \\?\\)").
 		WithArgs("TASK-1", "alice", "alice").
 		WillReturnRows(sqlmock.NewRows([]string{"title", "assigned_to", "name", "owner", "creation", "modified", "modified_by", "doc_status", "revision"}).
 			AddRow("Assigned task", "alice", "TASK-1", "creator", created, created, "creator", 0, 1))
@@ -110,7 +110,7 @@ func TestScopedSaveAndDeleteRetainAssignmentPredicate(t *testing.T) {
 				doc.Name, doc.Revision = "TASK-1", 7
 				doc.Set("title", "after")
 				doc.Set("assigned_to", "bob")
-				mock.ExpectExec("UPDATE `tabTask` SET title = \\?, assigned_to = \\?, modified = \\?, modified_by = \\?, doc_status = \\?, revision = revision \\+ 1 WHERE name = \\? AND revision = \\? AND \\(owner = \\? OR `assigned_to` = \\?\\)").
+				mock.ExpectExec("UPDATE `tabTask` SET `title` = \\?, `assigned_to` = \\?, modified = \\?, modified_by = \\?, doc_status = \\?, revision = revision \\+ 1 WHERE name = \\? AND revision = \\? AND \\(owner = \\? OR `assigned_to` = \\?\\)").
 					WithArgs("after", "bob", sqlmock.AnyArg(), "alice", 0, "TASK-1", uint64(7), "alice", "alice").WillReturnResult(sqlmock.NewResult(0, 1))
 				if err := manager.SaveInTxWithScope(dbTx, dt, doc, "alice", scope, old); err != nil {
 					t.Fatalf("scoped save: %v", err)

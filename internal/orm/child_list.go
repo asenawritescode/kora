@@ -75,7 +75,7 @@ func (tx *TxManager) childListSQL(child *doctype.DocType, columns []string, q Ch
 	for _, col := range childLinkColumns {
 		valid[col] = true
 	}
-	where, whereArgs, err := childListWhere(q.Filters, valid)
+	where, whereArgs, err := childListWhere(q.Filters, valid, tx.Dialect.QuoteIdent)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -132,7 +132,7 @@ func scanChildListRow(rows *sql.Rows, child *doctype.DocType, columns []string) 
 }
 
 // childListWhere turns the filters into the outer WHERE clause over the union.
-func childListWhere(filters string, valid map[string]bool) (string, []any, error) {
+func childListWhere(filters string, valid map[string]bool, quote func(string) string) (string, []any, error) {
 	fs, err := ParseFilters(filters)
 	if err != nil {
 		return "", nil, fmt.Errorf("parsing filters: %w", err)
@@ -140,7 +140,7 @@ func childListWhere(filters string, valid map[string]bool) (string, []any, error
 	if invalid := fs.validateColumns(valid); invalid != nil {
 		return "", nil, fmt.Errorf("invalid filter: %w", invalid)
 	}
-	where, args, err := fs.ToSQL()
+	where, args, err := fs.ToSQL(quote)
 	if err != nil {
 		return "", nil, fmt.Errorf("building filter SQL: %w", err)
 	}

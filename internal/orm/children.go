@@ -71,7 +71,7 @@ func insertChildrenBatch(ex db.Queryer, parentDT *doctype.DocType, parentField s
 		return nil
 	}
 
-	childTableName := quoteTableName(dialect, parentDT.RawChildTableName(parentField))
+	childTableName := quoteIdent(dialect, parentDT.RawChildTableName(parentField))
 	prefix := derivePrefix(childDT.Name)
 
 	// Build column list once (same for all rows).
@@ -132,7 +132,7 @@ func insertChildrenBatch(ex db.Queryer, parentDT *doctype.DocType, parentField s
 		query := fmt.Sprintf(
 			"INSERT INTO %s (%s) VALUES %s %s",
 			childTableName,
-			strings.Join(columns, ", "),
+			quotedColumns(dialect, columns),
 			strings.Join(placeholders, ", "),
 			dialect.UpsertClause([]string{"name"}, updateCols),
 		)
@@ -151,7 +151,7 @@ func insertChildrenBatch(ex db.Queryer, parentDT *doctype.DocType, parentField s
 //   - INSERT rows present in new but missing in old
 //   - UPDATE rows present in both with changed data
 func reconcileChildren(ex db.Queryer, parentDT *doctype.DocType, parentField string, childDT *doctype.DocType, oldChildren, newChildren []*doctype.Document, parentName string, dialect db.QueryDialect) error {
-	childTableName := quoteTableName(dialect, parentDT.RawChildTableName(parentField))
+	childTableName := quoteIdent(dialect, parentDT.RawChildTableName(parentField))
 
 	oldByName := make(map[string]*doctype.Document)
 	for _, c := range oldChildren {
@@ -325,7 +325,7 @@ func updateChildRow(ex db.Queryer, tableName string, childDT *doctype.DocType, d
 		if err != nil {
 			return err
 		}
-		setClauses = append(setClauses, fmt.Sprintf("%s = ?", f.Fieldname))
+		setClauses = append(setClauses, fmt.Sprintf("%s = ?", quoteIdent(dialect, f.Fieldname)))
 		values = append(values, blankAsNull(f, val))
 	}
 
@@ -357,7 +357,7 @@ func persistComputedChildFields(ex db.Queryer, parentDT *doctype.DocType, parent
 		return nil
 	}
 
-	tableName := quoteTableName(dialect, parentDT.RawChildTableName(parentField))
+	tableName := quoteIdent(dialect, parentDT.RawChildTableName(parentField))
 	for _, child := range children {
 		if child == nil || child.Name == "" {
 			continue
@@ -370,7 +370,7 @@ func persistComputedChildFields(ex db.Queryer, parentDT *doctype.DocType, parent
 			if err != nil {
 				return err
 			}
-			setClauses = append(setClauses, fmt.Sprintf("%s = ?", f.Fieldname))
+			setClauses = append(setClauses, fmt.Sprintf("%s = ?", quoteIdent(dialect, f.Fieldname)))
 			values = append(values, val)
 		}
 		setClauses = append(setClauses, "modified = ?")
@@ -415,7 +415,7 @@ func (tx *TxManager) getChildRows(tableName string, childDT *doctype.DocType, pa
 	cols = append(cols, "name", "idx", "parent", "parentfield", "parenttype")
 
 	rows, err := tx.queryer().QueryContext(tx.queryContext(), db.Rebind(tx.Dialect,
-		fmt.Sprintf("SELECT %s FROM %s WHERE parent = ? ORDER BY idx", strings.Join(cols, ", "), tableName)),
+		fmt.Sprintf("SELECT %s FROM %s WHERE parent = ? ORDER BY idx", quotedColumns(tx.Dialect, cols), tableName)),
 		parentName,
 	)
 	if err != nil {
