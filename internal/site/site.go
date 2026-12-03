@@ -564,19 +564,20 @@ func tuneConnectionPool(db *sql.DB, driver string, maxOpen, maxIdle int) {
 }
 
 // CreateDatabaseContext creates the tenant database for cfg after validating its
-// name for the configured database type. It stops if ctx is canceled.
-func CreateDatabaseContext(ctx context.Context, input CreateSiteInput, cfg *Config) error {
+// name for the configured database type. It stops if ctx is canceled. created
+// reports whether this call created the database rather than finding it.
+func CreateDatabaseContext(ctx context.Context, input CreateSiteInput, cfg *Config) (created bool, err error) {
 	if ctx == nil {
-		return fmt.Errorf("database creation requires context")
+		return false, fmt.Errorf("database creation requires context")
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	if cfg == nil {
-		return fmt.Errorf("database creation requires site config")
+		return false, fmt.Errorf("database creation requires site config")
 	}
 	if err := ValidateTenantDatabaseName(cfg.DBType, cfg.DBName); err != nil {
-		return err
+		return false, err
 	}
 	driver := cfg.DBType
 	if driver == "" {
@@ -590,19 +591,16 @@ func CreateDatabaseContext(ctx context.Context, input CreateSiteInput, cfg *Conf
 	}
 	// LibSQL creates the remote database through its provider — no CREATE DATABASE needed.
 	if driver == "libsql" {
-		return nil
+		return false, nil
 	}
 	if driver != "mysql" {
-		return fmt.Errorf("unsupported database type %q", driver)
+		return false, fmt.Errorf("unsupported database type %q", driver)
 	}
 
 	// Prefer the already-open platform connection when available. This keeps
 	// DB_DSN-based startup working without requiring separate host/user env vars.
 	if input.PlatformDB != nil {
-		if _, err := input.PlatformDB.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", cfg.DBName)); err != nil {
-			return fmt.Errorf("creating database %s: %w", cfg.DBName, err)
-		}
-		return nil
+		return createMySQLDatabaseContext(ctx, input.PlatformDB, cfg.DBName)
 	}
 
 	// Otherwise fall back to an explicit MySQL DSN or the legacy host/user/password fields.
@@ -611,34 +609,43 @@ func CreateDatabaseContext(ctx context.Context, input CreateSiteInput, cfg *Conf
 		dsn = mysqlServerDSN(cfg.DBHost, cfg.DBPort, cfg.DBUser, cfg.DBPassword)
 	}
 	if dsn == "" {
-		return fmt.Errorf("no MySQL connection details available for creating database %s", cfg.DBName)
+		return false, fmt.Errorf("no MySQL connection details available for creating database %s", cfg.DBName)
 	}
 
 	baseDSN, err := mysqlBaseDSN(dsn)
 	if err != nil {
-		return fmt.Errorf("parsing MySQL DSN: %w", err)
+		return false, fmt.Errorf("parsing MySQL DSN: %w", err)
 	}
 
 	db, err := dbaccess.OpenMaintenance("mysql", baseDSN)
 	if err != nil {
-		return fmt.Errorf("connecting to MySQL server: %w", err)
+		return false, fmt.Errorf("connecting to MySQL server: %w", err)
 	}
 	defer db.Close()
 
 	if err := db.PingContext(ctx); err != nil {
-		return fmt.Errorf("pinging MySQL server: %w", err)
+		return false, fmt.Errorf("pinging MySQL server: %w", err)
 	}
-
-	if _, err := db.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", cfg.DBName)); err != nil {
-		return fmt.Errorf("creating database %s: %w", cfg.DBName, err)
-	}
-	return nil
+	return createMySQLDatabaseContext(ctx, db, cfg.DBName)
 }
 
-func createPostgresDatabaseContext(ctx context.Context, input CreateSiteInput, cfg *Config) error {
+// createMySQLDatabaseContext creates name on server unless it exists and
+// reports whether it did.
+func createMySQLDatabaseContext(ctx context.Context, server *sql.DB, name string) (bool, error) {
+	var existing int
+	if err := server.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&existing); err != nil {
+		return false, fmt.Errorf("checking database %s: %w", name, err)
+	}
+	if _, err := server.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", name)); err != nil {
+		return false, fmt.Errorf("creating database %s: %w", name, err)
+	}
+	return existing == 0, nil
+}
+
+func createPostgresDatabaseContext(ctx context.Context, input CreateSiteInput, cfg *Config) (bool, error) {
 	databaseName := cfg.DBName
 	if strings.TrimSpace(databaseName) == "" || len(databaseName) > 63 {
-		return fmt.Errorf("invalid PostgreSQL database name length")
+		return false, fmt.Errorf("invalid PostgreSQL database name length")
 	}
 	adminDB := input.PlatformDB
 	if adminDB != nil && input.PlatformDBType != "" && !strings.EqualFold(input.PlatformDBType, "postgres") {
@@ -660,7 +667,7 @@ func createPostgresDatabaseContext(ctx context.Context, input CreateSiteInput, c
 		var err error
 		adminDB, err = dbaccess.OpenMaintenance("postgres", dsn)
 		if err != nil {
-			return fmt.Errorf("connecting to PostgreSQL admin database: %w", err)
+			return false, fmt.Errorf("connecting to PostgreSQL admin database: %w", err)
 		}
 		owned = true
 	}
@@ -668,25 +675,25 @@ func createPostgresDatabaseContext(ctx context.Context, input CreateSiteInput, c
 		defer adminDB.Close()
 	}
 	if err := adminDB.PingContext(ctx); err != nil {
-		return fmt.Errorf("pinging PostgreSQL admin database: %w", err)
+		return false, fmt.Errorf("pinging PostgreSQL admin database: %w", err)
 	}
 	var exists bool
 	if err := adminDB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, databaseName).Scan(&exists); err != nil {
-		return fmt.Errorf("checking PostgreSQL database %s: %w", databaseName, err)
+		return false, fmt.Errorf("checking PostgreSQL database %s: %w", databaseName, err)
 	}
 	if exists {
-		return nil
+		return false, nil
 	}
 	quotedName := `"` + strings.ReplaceAll(databaseName, `"`, `""`) + `"`
 	if _, err := adminDB.ExecContext(ctx, `CREATE DATABASE `+quotedName); err != nil {
 		// Concurrent idempotent provisioning can race between the existence
 		// check and CREATE DATABASE. Accept only if the target now exists.
 		if checkErr := adminDB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, databaseName).Scan(&exists); checkErr == nil && exists {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("creating PostgreSQL database %s: %w", databaseName, err)
+		return false, fmt.Errorf("creating PostgreSQL database %s: %w", databaseName, err)
 	}
-	return nil
+	return true, nil
 }
 
 func mysqlServerDSN(host string, port int, user, password string) string {

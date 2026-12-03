@@ -2,13 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	kdb "github.com/asenawritescode/kora/internal/db"
+	"github.com/asenawritescode/kora/internal/dbaccess"
 	"github.com/asenawritescode/kora/internal/site"
 )
 
@@ -59,7 +62,7 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	result, err := setupSite(cmd.Context(), createInput, &configImport{path: setupConfigPath})
+	result, err := setupSite(cmd.Context(), createInput, &configImport{path: setupConfigPath}, importConfigForSite)
 	if err != nil {
 		return err
 	}
@@ -68,10 +71,13 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// applySetupConfig activates a parsed config on the site setup created.
+type applySetupConfig func(ctx context.Context, siteName string, siteCfg *site.Config, tenantID string, in *configImport) error
+
 // setupSite plans config before anything exists, so a config that cannot
 // activate leaves no registry row and no database behind. It then creates the
-// site and applies config.
-func setupSite(ctx context.Context, createInput site.CreateSiteInput, config *configImport) (*site.CreateSiteResult, error) {
+// site and applies config; if applying fails it removes what this run created.
+func setupSite(ctx context.Context, createInput site.CreateSiteInput, config *configImport, apply applySetupConfig) (*site.CreateSiteResult, error) {
 	tenantConfig := createInput.ResolvedTenantConfig()
 	platformDriver := createInput.PlatformDBType
 	if platformDriver == "" {
@@ -94,9 +100,11 @@ func setupSite(ctx context.Context, createInput site.CreateSiteInput, config *co
 	fmt.Printf("  ✓ Admin user: %s\n", createInput.AdminEmail)
 
 	slog.Info("importing config", "path", config.path)
-	if err := importConfigForSite(ctx, createInput.Hostname, result.Config, result.SiteID, config); err != nil {
-		_ = result.DB.Close() // the import error is the one to report
-		return nil, fmt.Errorf("importing config: %w", err)
+	if err := apply(ctx, createInput.Hostname, result.Config, result.SiteID, config); err != nil {
+		err = fmt.Errorf("importing config: %w", err)
+		undoErr := undoSetupSite(ctx, platformDriver, createInput.PlatformDBDSN, result)
+		_ = result.DB.Close() // the run failed; the database may already be dropped
+		return nil, errors.Join(err, undoErr)
 	}
 	return result, nil
 }
@@ -153,6 +161,27 @@ func runSetupSiteCreation(ctx context.Context, tenantConfig *site.Config, platfo
 	}
 	defer release()
 	return createSite()
+}
+
+// undoSetupSite removes the registry row and database this setup run created
+// after its config failed to apply. Anything found from an earlier run stays.
+func undoSetupSite(ctx context.Context, platformDriver, platformDSN string, created *site.CreateSiteResult) error {
+	if !created.CreatedRegistration {
+		return nil
+	}
+	platformDB, err := dbaccess.Open(platformDriver, platformDSN)
+	if err != nil {
+		return fmt.Errorf("removing half-created site: %w", err)
+	}
+	defer platformDB.Close()
+	// Cleanup still runs after an interrupt.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if err := site.UndoCreateSite(ctx, platformDB, platformDriver, created); err != nil {
+		return fmt.Errorf("removing half-created site: %w", err)
+	}
+	fmt.Printf("  ✓ Removed half-created site %s\n", created.Config.Hostname)
+	return nil
 }
 
 func envIntDefault(key string, fallback int) int {

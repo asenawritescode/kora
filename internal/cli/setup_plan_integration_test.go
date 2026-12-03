@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -57,8 +58,8 @@ func (p *setupProbe) exec(query string) {
 	}
 }
 
-func (p *setupProbe) setup(dir string) error {
-	result, err := setupSite(p.t.Context(), p.input, &configImport{path: dir})
+func (p *setupProbe) setup(dir string, apply applySetupConfig) error {
+	result, err := setupSite(p.t.Context(), p.input, &configImport{path: dir}, apply)
 	if result != nil {
 		_ = result.DB.Close()
 	}
@@ -99,8 +100,8 @@ func (p *setupProbe) wantLeft(registered, database bool) {
 }
 
 // kora setup plans config before it creates the site, so an invalid config
-// leaves no registry row and no database, and a rerun with a valid config
-// succeeds.
+// leaves nothing behind and a rerun with a valid config succeeds; a failure
+// only apply can find removes what the run created and nothing older.
 func TestLiveSetupLeavesNoHalfCreatedSite(t *testing.T) {
 	for _, dialect := range []struct{ driver, env string }{
 		{"mysql", "KORA_SETUP_DEPLOYMENT_MYSQL_DSN"},
@@ -118,17 +119,53 @@ func TestLiveSetupLeavesNoHalfCreatedSite(t *testing.T) {
 			} {
 				t.Run(test.name, func(t *testing.T) {
 					p := newSetupProbe(t, dialect.driver, dsn)
-					err := p.setup(writeShelfPack(t, map[string]string{test.file: test.body}))
+					err := p.setup(writeShelfPack(t, map[string]string{test.file: test.body}), importConfigForSite)
 					if err == nil || !strings.Contains(err.Error(), test.wantErr) {
 						t.Fatalf("setup error = %v, want %q", err, test.wantErr)
 					}
 					p.wantLeft(false, false)
-					if err := p.setup(writeShelfPack(t, nil)); err != nil {
+					if err := p.setup(writeShelfPack(t, nil), importConfigForSite); err != nil {
 						t.Fatal("rerun with a valid config:", err)
 					}
 					p.wantLeft(true, true)
 				})
 			}
+			t.Run("apply failure removes the site this run created", func(t *testing.T) {
+				p := newSetupProbe(t, dialect.driver, dsn)
+				applyErr := errors.New("apply failed")
+				failing := func(context.Context, string, *site.Config, string, *configImport) error { return applyErr }
+				if err := p.setup(writeShelfPack(t, nil), failing); !errors.Is(err, applyErr) {
+					t.Fatalf("setup error = %v, want the apply error", err)
+				}
+				p.wantLeft(false, false)
+			})
+			t.Run("apply failure keeps a database that existed before", func(t *testing.T) {
+				p := newSetupProbe(t, dialect.driver, dsn)
+				p.exec("CREATE DATABASE " + strings.TrimSuffix(p.quotedTenant(), " WITH (FORCE)"))
+				tenant, err := site.Connect(t.Context(), p.input.ResolvedTenantConfig())
+				if err != nil {
+					t.Fatal("connect to the existing database:", err)
+				}
+				defer tenant.Close()
+				q := kdb.Resolve(dialect.driver).QuoteIdent
+				for _, stmt := range []string{
+					"CREATE TABLE " + q("tabBin") + " (name VARCHAR(140) PRIMARY KEY, label VARCHAR(140))",
+					"INSERT INTO " + q("tabBin") + " (name, label) VALUES ('a', 'same'), ('b', 'same')",
+				} {
+					if _, err := tenant.Exec(stmt); err != nil {
+						t.Fatal(stmt, err)
+					}
+				}
+				unique := strings.Replace(shelfPack["doctypes/bin.yaml"], "label: Label}", "label: Label, unique: true}", 1)
+				if err := p.setup(writeShelfPack(t, map[string]string{"doctypes/bin.yaml": unique}), importConfigForSite); err == nil {
+					t.Fatal("setup succeeded although the existing rows break the unique index")
+				}
+				p.wantLeft(false, true)
+				var rows int
+				if err := tenant.QueryRow("SELECT COUNT(*) FROM " + q("tabBin")).Scan(&rows); err != nil || rows != 2 {
+					t.Fatalf("existing rows = %d, %v; want 2", rows, err)
+				}
+			})
 		})
 	}
 }
