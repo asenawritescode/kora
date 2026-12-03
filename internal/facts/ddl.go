@@ -16,7 +16,7 @@ import (
 var fixedColumns = [...]struct{ name, fieldtype string }{
 	{"record_id", "Data"}, {"line_id", "Data"}, {"legal_entity", "Data"}, {"owner", "Data"},
 	{"business_date", "Date"}, {"occurred_at", "Datetime"}, {"status", "Data"},
-	{"source_sequence", "Int"}, {"deleted", "Check"},
+	{"source_sequence", "Int"}, {"deleted", "Check"}, {doctype.LineTableColumn, "Data"},
 }
 
 // DDL returns the statements creating dt's fact and line tables. Run once: the index is not IF NOT EXISTS.

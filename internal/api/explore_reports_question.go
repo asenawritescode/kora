@@ -158,16 +158,26 @@ func linkHops(cat metrics.Catalog, model, path string) []string {
 	return hops
 }
 
-// pathStart returns the record type a path's fields are read from. A path that starts with the lines field
-// reads from the child table it names.
+// pathStart returns the record type a path's fields are read from, and the path's field names on it. A path
+// that starts with a line table of the model reads from that child table. A first segment naming a renamed
+// dimension column becomes the dimension's field.
 func pathStart(cat metrics.Catalog, src *doctype.DocType, segments []string) (*doctype.DocType, []string) {
-	if src == nil || src.Facts == nil || len(segments) < 2 || segments[0] != src.Facts.Lines {
+	if src == nil || src.Facts == nil || len(segments) == 0 {
 		return src, segments
 	}
-	if lf := src.GetField(src.Facts.Lines); lf != nil {
-		src = cat.Models[lf.Options]
+	f, table := src.Facts, ""
+	segments = slices.Clone(segments)
+	if len(segments) >= 2 && slices.Contains(f.LineFields(), segments[0]) {
+		table = segments[0]
+		if lf := src.GetField(table); lf != nil {
+			src = cat.Models[lf.Options]
+		}
+		segments = segments[1:]
 	}
-	return src, segments[1:]
+	if d, ok := f.Dimension(table, segments[0]); ok {
+		segments[0] = d.FieldName()
+	}
+	return src, segments
 }
 
 // linkField returns the Link field seg of src, or nil when src has no such Link.

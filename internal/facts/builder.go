@@ -346,11 +346,14 @@ func (b *Builder) execDDL(ctx context.Context, stmts []string) error {
 	return nil
 }
 
-// ensureSequenceIndexes adds the source_sequence index to fact tables created before it was part of
-// the DDL. A table that already has it reports a duplicate index, which is the success case, so the
-// step runs on every start.
+// ensureSequenceIndexes adds the source_sequence index and the line_table column to fact tables created
+// before they were part of the DDL. A table that already has the index reports a duplicate index, which is
+// the success case, so the step runs on every start.
 func (b *Builder) ensureSequenceIndexes(ctx context.Context, dt *doctype.DocType) error {
 	for _, table := range factTables(dt) {
+		if err := ensureColumn(ctx, b.DB, b.Dialect, table, &doctype.Field{Fieldname: doctype.LineTableColumn, Fieldtype: "Data"}); err != nil {
+			return err
+		}
 		if _, err := b.DB.ExecContext(ctx, b.Dialect.CreateIndex(table, sequenceColumn, false)); err != nil && !b.Dialect.IsDuplicateIndex(err) {
 			return fmt.Errorf("facts: index %s of %s: %w", sequenceColumn, table, err)
 		}
@@ -417,7 +420,7 @@ func rowColumns(row Row) ([]string, []any) {
 	values := map[string]any{
 		"record_id": row.RecordID, "line_id": row.LineID, "legal_entity": row.LegalEntity, "owner": row.Owner,
 		"business_date": row.BusinessDate.String(), "occurred_at": row.OccurredAt, "status": row.Status,
-		"source_sequence": row.SourceSequence, "deleted": row.Deleted,
+		"source_sequence": row.SourceSequence, "deleted": row.Deleted, doctype.LineTableColumn: row.LineTable,
 	}
 	for k, v := range row.Measures {
 		values[k] = v.String()
