@@ -38,11 +38,15 @@ func activeShelfSnapshot(t *testing.T, conn *sql.DB, dialect kdb.Dialect, siteNa
 // commands, queries and print formats on both dialects; re-import is idempotent
 // and an invalid print format fails the import without a new version.
 func TestConfigDirImportLoadsOperations(t *testing.T) {
-	for _, driver := range []string{"mysql", "postgres"} {
+	for _, tc := range []struct{ driver, env string }{
+		{"mysql", "KORA_CONFIG_DIR_OPS_MYSQL_DSN"},
+		{"postgres", "KORA_CONFIG_DIR_OPS_POSTGRES_DSN"},
+	} {
+		driver := tc.driver
 		t.Run(driver, func(t *testing.T) {
-			dsn := strings.TrimSpace(os.Getenv("KORA_CONFIG_DIR_OPS_" + strings.ToUpper(driver) + "_DSN"))
+			dsn := strings.TrimSpace(os.Getenv(tc.env))
 			if dsn == "" {
-				t.Skipf("set KORA_CONFIG_DIR_OPS_%s_DSN to a disposable %s server", strings.ToUpper(driver), driver)
+				t.Skipf("set %s to a disposable %s server", tc.env, driver)
 			}
 			fixture := disposabledb.Open(t, driver, dsn)
 			t.Setenv("DB_DSN", fixture.DSN)

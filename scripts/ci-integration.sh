@@ -121,6 +121,16 @@ plan_shard() {
     }'
 }
 
+# DSN variables are found by their literal names in the test sources, so a test
+# that builds its variable name at run time is never given a database and skips
+# without failing. Refuse such tests instead of running them silently.
+built_names=$(cd "$script_dir/.." && grep -rnE --include='*_test.go' '"KORA_[A-Z0-9_]*" *\+.*_DSN|Sprintf\("KORA_[^"]*%[sv][^"]*_DSN' . 2>/dev/null)
+if [ -n "$built_names" ]; then
+  echo "name each integration DSN variable literally (KORA_<NAME>_MYSQL_DSN / KORA_<NAME>_POSTGRES_DSN):" >&2
+  printf '%s\n' "$built_names" >&2
+  exit 2
+fi
+
 shard_index=1
 shard_count=1
 if [ -n "${KORA_IT_SHARD:-}" ]; then
