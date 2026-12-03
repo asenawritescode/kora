@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"time"
 
 	"github.com/asenawritescode/kora/contract"
 	kdb "github.com/asenawritescode/kora/internal/db"
-	"github.com/asenawritescode/kora/internal/dbaccess"
 	knet "github.com/asenawritescode/kora/internal/net"
 	"github.com/asenawritescode/kora/internal/outbox"
 	"github.com/asenawritescode/kora/internal/sweep"
@@ -78,24 +75,13 @@ func RunWorkflowTriggerDispatcher(ctx context.Context, dispatcher *outbox.Dispat
 	if ctx == nil || dispatcher == nil {
 		return
 	}
+	pass := dispatchPass{dispatcher: dispatcher}
 	sweep.Loop(ctx, sweep.New(backgroundSweep, wake), func(passCtx context.Context) bool {
-		workCtx, cancel := context.WithTimeout(passCtx, 30*time.Second)
-		processed, err := dispatcher.Run(workCtx, dispatcherBatch)
-		cancel()
+		processed, err := pass.run(passCtx)
 		// The pass commits its work in its own transactions; signal the
 		// downstream worker only after those commits returned.
 		if processed > 0 {
 			downstream.Signal()
-		}
-		if err != nil && passCtx.Err() == nil && !dbaccess.IsBackgroundBusy(err) {
-			// Outbox delivery is retried by leaving the event unreceipted. Avoid
-			// logging record contents because they may contain user data.
-			var domainErr *contract.Error
-			if errors.As(err, &domainErr) && domainErr.Type == contract.CodeResourceExhausted {
-				slog.Warn("workflow trigger dispatch stopped at its causal bound", "error_code", domainErr.Type)
-			} else {
-				slog.Warn("workflow trigger dispatch failed", "error_type", fmt.Sprintf("%T", err))
-			}
 		}
 		return err == nil && processed == dispatcherBatch
 	})

@@ -133,18 +133,22 @@ func BootstrapSystemTables(ctx context.Context, database *sql.DB, dialect db.Dia
 			`ALTER TABLE _kora_outbox ADD COLUMN source_sequence INTEGER NOT NULL DEFAULT 0`,
 			`CREATE INDEX IF NOT EXISTS idx_outbox_source_sequence ON _kora_outbox (site, source_sequence)`,
 			`CREATE INDEX IF NOT EXISTS idx_outbox_status_created_at ON _kora_outbox (status, created_at)`,
+			`CREATE INDEX IF NOT EXISTS idx_outbox_created_at ON _kora_outbox (created_at, id)`,
 		}
 	case *db.PostgresDialect:
 		outboxSequenceMigration = []string{
 			`ALTER TABLE "_kora_outbox" ADD COLUMN IF NOT EXISTS "source_sequence" BIGINT NOT NULL DEFAULT 0`,
 			`CREATE INDEX IF NOT EXISTS idx_outbox_source_sequence ON "_kora_outbox" ("site", "source_sequence")`,
 			`CREATE INDEX IF NOT EXISTS idx_outbox_status_created_at ON "_kora_outbox" ("status", "created_at")`,
+			`CREATE INDEX IF NOT EXISTS idx_outbox_created_at ON "_kora_outbox" ("created_at", "id")`,
 		}
 	default:
 		outboxSequenceMigration = []string{
 			`ALTER TABLE _kora_outbox ADD COLUMN source_sequence BIGINT NOT NULL DEFAULT 0`,
 			`CREATE INDEX idx_outbox_source_sequence ON _kora_outbox (site, source_sequence)`,
 			`CREATE INDEX idx_outbox_status_created_at ON _kora_outbox (status, created_at)`,
+			// Orders the local dispatch selection without a sort (#962).
+			`CREATE INDEX idx_outbox_created_at ON _kora_outbox (created_at, id)`,
 		}
 	}
 	for _, ddl := range outboxSequenceMigration {

@@ -47,8 +47,10 @@ func TestDispatcherRecordsPlainWorkerFailure(t *testing.T) {
 			}
 			dispatcher := NewDispatcher(database, kdb.Resolve("mysql"))
 			dispatcher.Register("workflow-record-triggers", func(context.Context, contract.EventEnvelope) error { return plainConsumerError{} })
-			mock.ExpectQuery(`SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o`).
-				WillReturnRows(sqlmock.NewRows([]string{"id", "payload", "source_sequence"}).AddRow(event.ID, string(payload), int64(3)))
+			mock.ExpectQuery(`SELECT o.id FROM _kora_outbox o`).
+				WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(event.ID))
+			mock.ExpectQuery(`SELECT payload, source_sequence FROM _kora_outbox WHERE id = \?`).
+				WillReturnRows(sqlmock.NewRows([]string{"payload", "source_sequence"}).AddRow(string(payload), int64(3)))
 			mock.ExpectQuery(`SELECT COUNT\(\*\) FROM _kora_outbox_receipt`).
 				WithArgs("workflow-record-triggers", event.ID).
 				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))

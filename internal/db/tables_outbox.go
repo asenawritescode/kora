@@ -24,6 +24,7 @@ func OutboxTablesMySQL() []string {
 			last_error TEXT,
 			INDEX idx_outbox_pending (status, next_attempt_at),
 			INDEX idx_outbox_status_created_at (status, created_at),
+			INDEX idx_outbox_created_at (created_at, id),
 			INDEX idx_outbox_site (site),
 			INDEX idx_outbox_source_sequence (site, source_sequence),
 			INDEX idx_outbox_aggregate (aggregate_type, aggregate_id)
@@ -75,6 +76,7 @@ func OutboxTablesLibSQL() []string {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_pending ON _kora_outbox (status, next_attempt_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_status_created_at ON _kora_outbox (status, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_outbox_created_at ON _kora_outbox (created_at, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_site ON _kora_outbox (site)`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_source_sequence ON _kora_outbox (site, source_sequence)`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_aggregate ON _kora_outbox (aggregate_type, aggregate_id)`,
@@ -126,6 +128,7 @@ func OutboxTablesPostgres() []string {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_pending ON "_kora_outbox" ("status", "next_attempt_at")`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_status_created_at ON "_kora_outbox" ("status", "created_at")`,
+		`CREATE INDEX IF NOT EXISTS idx_outbox_created_at ON "_kora_outbox" ("created_at", "id")`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_site ON "_kora_outbox" ("site")`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_source_sequence ON "_kora_outbox" ("site", "source_sequence")`,
 		`CREATE INDEX IF NOT EXISTS idx_outbox_aggregate ON "_kora_outbox" ("aggregate_type", "aggregate_id")`,

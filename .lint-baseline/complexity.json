@@ -1776,8 +1776,8 @@
    "cognitive": 16
   },
   "internal/outbox::(*Dispatcher).Run": {
-   "cognitive": 67,
-   "cyclomatic": 35
+   "cognitive": 50,
+   "cyclomatic": 24
   },
   "internal/outbox::(*Dispatcher).consumerQuery": {
    "cognitive": 33,
@@ -1803,7 +1803,7 @@
    "statements": 72
   },
   "internal/outbox::Run": {
-   "statements": 84
+   "statements": 46
   },
   "internal/outbox::nextSourceSequence": {
    "cyclomatic": 16
