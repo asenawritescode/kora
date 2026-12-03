@@ -31,6 +31,19 @@ func factFixture() (*DocType, map[string]*DocType, *FactModel) {
 	return sale, map[string]*DocType{"Sale": sale, "Sale Item": line}, facts
 }
 
+func TestFactModelLineFields(t *testing.T) {
+	_, _, f := factFixture()
+	f.Measures = append(f.Measures, FactMeasure{Field: "payments.amount", Name: "paid"})
+	f.Dimensions = append(f.Dimensions, FactDimension{Field: "items.unit"}, FactDimension{Field: "fees.kind"})
+	if got, want := f.LineFields(), []string{"items", "payments", "fees"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("LineFields = %v, want %v", got, want)
+	}
+	f.Lines = ""
+	if got := f.LineFields(); got != nil {
+		t.Fatalf("LineFields without lines = %v, want nil", got)
+	}
+}
+
 func factProblems(dt *DocType, reg map[string]*DocType, f *FactModel) []string {
 	var out []string
 	for _, e := range f.Validate(dt, reg) {
@@ -84,9 +97,21 @@ func TestFactModelValidate(t *testing.T) {
 			f.Lines = ""
 			f.Measures = []FactMeasure{{Field: "items.amount"}}
 		}, "is a child field, but facts has no lines"},
-		{"child measure with the wrong prefix", func(_ *DocType, _ map[string]*DocType, f *FactModel) {
+		{"child measure on a field that is not a table", func(_ *DocType, _ map[string]*DocType, f *FactModel) {
 			f.Measures = []FactMeasure{{Field: "other.amount"}}
-		}, "must be a field on Sale or on the items table"},
+		}, `facts lines "other" must be a Table field`},
+		{"measures and dimensions from a second line table", func(dt *DocType, reg map[string]*DocType, f *FactModel) {
+			dt.Fields = append(dt.Fields, Field{Fieldname: "payments", Fieldtype: "Table", Options: "Sale Payment"})
+			reg["Sale Payment"] = &DocType{Name: "Sale Payment", IsChildTable: true, Fields: []Field{
+				{Fieldname: "method", Fieldtype: "Select", Options: "Cash\nCard"}, {Fieldname: "amount", Fieldtype: "Currency"},
+			}}
+			f.Measures = append(f.Measures, FactMeasure{Field: "payments.amount", Name: "paid"})
+			f.Dimensions = append(f.Dimensions, FactDimension{Field: "payments.method"})
+		}, ""},
+		{"second line table without a record type", func(dt *DocType, _ map[string]*DocType, f *FactModel) {
+			dt.Fields = append(dt.Fields, Field{Fieldname: "payments", Fieldtype: "Table", Options: "Sale Payment"})
+			f.Measures = append(f.Measures, FactMeasure{Field: "payments.amount", Name: "paid"})
+		}, `facts lines table "payments" has no record type`},
 		{"child measure field missing", func(_ *DocType, _ map[string]*DocType, f *FactModel) {
 			f.Measures = []FactMeasure{{Field: "items.nope"}}
 		}, "must be an Int, Float, Currency or Percent field"},
