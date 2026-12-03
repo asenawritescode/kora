@@ -443,7 +443,7 @@
    "statements": 134
   },
   "internal/api::HandleList": {
-   "statements": 42
+   "statements": 41
   },
   "internal/api::HandleListSites": {
    "statements": 50
@@ -1709,8 +1709,8 @@
    "cyclomatic": 20
   },
   "internal/orm::(*TxManager).GetListWithScope": {
-   "cognitive": 70,
-   "cyclomatic": 56
+   "cognitive": 50,
+   "cyclomatic": 42
   },
   "internal/orm::(*TxManager).InsertInTx": {
    "cognitive": 41,
@@ -1747,7 +1747,7 @@
    "statements": 53
   },
   "internal/orm::GetListWithScope": {
-   "statements": 94
+   "statements": 77
   },
   "internal/orm::InsertInTx": {
    "statements": 66

@@ -1029,41 +1029,9 @@ func (tx *TxManager) GetListWithScope(dt *doctype.DocType, filters string, order
 		where += " AND (" + scopedWhere + ")"
 		whereArgs = append(whereArgs, scopedArgs...)
 	}
-	if search = strings.TrimSpace(search); search != "" {
-		var searchClauses []string
-		// Document names are opaque system identifiers. Exact comparison uses
-		// their primary-key index and avoids weakening the configured business
-		// field matching rules.
-		nameSearchValue := search
-		for _, fieldName := range configuredSearchFieldNames(dt) {
-			f := dt.GetField(fieldName)
-			if f == nil || f.Hidden || strings.EqualFold(f.Fieldtype, "Password") || !searchableFieldType(f.Fieldtype) || !f.SearchIndex {
-				continue
-			}
-			// Quick search only targets indexed fields and uses prefix matching,
-			// allowing the database to use the configured B-tree search index.
-			searchValue := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
-			if strings.EqualFold(f.Fieldtype, "Link") && tx.Registry != nil {
-				if target := tx.Registry.Get(strings.TrimSpace(f.Options)); target != nil {
-					title := strings.TrimSpace(target.TitleField)
-					if titleField := target.GetField(title); title != "" && titleField != nil && !titleField.Hidden && searchableFieldType(titleField.Fieldtype) && titleField.SearchIndex {
-						searchClauses = append(searchClauses, fmt.Sprintf("%s LIKE ? ESCAPE '!' OR %s IN (SELECT %s FROM %s WHERE %s LIKE ? ESCAPE '!')",
-							tx.Dialect.QuoteIdent(f.Fieldname),
-							tx.Dialect.QuoteIdent(f.Fieldname),
-							tx.Dialect.QuoteIdent("name"),
-							tx.tableName(target),
-							tx.Dialect.QuoteIdent(title)))
-						whereArgs = append(whereArgs, searchValue, searchValue)
-						continue
-					}
-				}
-			}
-			searchClauses = append(searchClauses, fmt.Sprintf("%s LIKE ? ESCAPE '!'", tx.Dialect.QuoteIdent(f.Fieldname)))
-			whereArgs = append(whereArgs, searchValue)
-		}
-		searchClauses = append(searchClauses, fmt.Sprintf("%s = ?", tx.Dialect.QuoteIdent("name")))
-		whereArgs = append(whereArgs, nameSearchValue)
-		where += " AND (" + strings.Join(searchClauses, " OR ") + ")"
+	if searchWhere, searchArgs := tx.searchPredicate(dt, search); searchWhere != "" {
+		where += " AND " + searchWhere
+		whereArgs = append(whereArgs, searchArgs...)
 	}
 
 	var total int
@@ -1161,6 +1129,58 @@ func (tx *TxManager) GetListWithScope(dt *doctype.DocType, filters string, order
 	}
 
 	return docs, total, rows.Err()
+}
+
+// searchPredicate is the quick-search condition over dt's indexed search fields and
+// its name, or "" when search is blank.
+func (tx *TxManager) searchPredicate(dt *doctype.DocType, search string) (string, []any) {
+	if search = strings.TrimSpace(search); search == "" {
+		return "", nil
+	}
+	var args []any
+	var searchClauses []string
+	// Quick search only targets indexed fields and uses prefix matching,
+	// allowing the database to use the configured B-tree search index.
+	searchValue := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
+	for _, fieldName := range configuredSearchFieldNames(dt) {
+		f := dt.GetField(fieldName)
+		if !quickSearchable(f) {
+			continue
+		}
+		clause, clauseArgs := tx.searchFieldClause(f, searchValue)
+		searchClauses = append(searchClauses, clause)
+		args = append(args, clauseArgs...)
+	}
+	// Document names are opaque system identifiers. Exact comparison uses
+	// their primary-key index and avoids weakening the configured business
+	// field matching rules.
+	searchClauses = append(searchClauses, fmt.Sprintf("%s = ?", tx.Dialect.QuoteIdent("name")))
+	args = append(args, search)
+	return "(" + strings.Join(searchClauses, " OR ") + ")", args
+}
+
+// quickSearchable reports whether quick search may match on f.
+func quickSearchable(f *doctype.Field) bool {
+	return f != nil && !f.Hidden && !strings.EqualFold(f.Fieldtype, "Password") && searchableFieldType(f.Fieldtype) && f.SearchIndex
+}
+
+// searchFieldClause prefix-matches one field; a Link field also matches on its target's
+// indexed title.
+func (tx *TxManager) searchFieldClause(f *doctype.Field, searchValue string) (string, []any) {
+	if strings.EqualFold(f.Fieldtype, "Link") && tx.Registry != nil {
+		if target := tx.Registry.Get(strings.TrimSpace(f.Options)); target != nil {
+			title := strings.TrimSpace(target.TitleField)
+			if titleField := target.GetField(title); title != "" && quickSearchable(titleField) {
+				return fmt.Sprintf("%s LIKE ? ESCAPE '!' OR %s IN (SELECT %s FROM %s WHERE %s LIKE ? ESCAPE '!')",
+					tx.Dialect.QuoteIdent(f.Fieldname),
+					tx.Dialect.QuoteIdent(f.Fieldname),
+					tx.Dialect.QuoteIdent("name"),
+					tx.tableName(target),
+					tx.Dialect.QuoteIdent(title)), []any{searchValue, searchValue}
+			}
+		}
+	}
+	return fmt.Sprintf("%s LIKE ? ESCAPE '!'", tx.Dialect.QuoteIdent(f.Fieldname)), []any{searchValue}
 }
 
 func containsString(values []string, target string) bool {

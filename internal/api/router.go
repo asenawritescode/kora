@@ -397,6 +397,8 @@ type permDenial struct {
 	message string
 }
 
+func (d *permDenial) Error() string { return d.message }
+
 // permScope decides operation on docType without writing a response.
 func permScope(c *gin.Context, registry *doctype.Registry, docType, operation string) (policy.RowScope, *permDenial) {
 	// Resource routes accept both the canonical DocType name ("Lead") and its
@@ -467,17 +469,15 @@ func (h *Handler) HandleList(c *gin.Context) {
 		return
 	}
 
-	// Check read permission.
-	scope, forbidden := checkPerm(c, registry, doctypeName, "read")
+	// Check read permission. A child type's rows are read under their parents' permission.
+	scope, forbidden := listScope(c, registry, dt)
 	if forbidden {
 		return
 	}
 
 	// Parse query parameters.
-	limitRaw := c.DefaultQuery("limit", strconv.Itoa(DefaultLimit))
-	limit, limitErr := strconv.Atoi(limitRaw)
-	offsetRaw := c.DefaultQuery("offset", "0")
-	offset, offsetErr := strconv.Atoi(offsetRaw)
+	limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", strconv.Itoa(DefaultLimit)))
+	offset, offsetErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
 	if limitErr != nil || offsetErr != nil || limit < 1 || offset < 0 {
 		c.JSON(http.StatusBadRequest, ErrorResponse{Error: map[string]string{"message": "limit must be a positive integer and offset must be a non-negative integer"}})
 		return
@@ -490,9 +490,6 @@ func (h *Handler) HandleList(c *gin.Context) {
 		return
 	}
 
-	if limit < 1 {
-		limit = DefaultLimit
-	}
 	if limit > MaxLimit {
 		limit = MaxLimit
 	}
@@ -510,6 +507,10 @@ func (h *Handler) HandleList(c *gin.Context) {
 		}
 	}
 
+	if dt.IsChildTable {
+		h.listChildRows(c, registry, dt, orm.ChildListQuery{Filters: filters, Search: search, OrderBy: orderBy, Limit: limit, Offset: offset}, requestedFields)
+		return
+	}
 	docs, total, err := h.siteTx(c).GetListWithScope(dt, filters, orderBy, limit, offset, scope, requestedFields, search)
 	if err != nil {
 		internalError(c, "list query failed", err)
