@@ -96,14 +96,36 @@ func (tx *TxManager) childListSQL(child *doctype.DocType, columns []string, q Ch
 		quoted[i] = tx.Dialect.QuoteIdent(col)
 	}
 	selected := strings.Join(quoted, ", ")
-	union, args, err := tx.childListUnion(selected, q.Parents)
+	filter := childBranchFilter{where: where, args: whereArgs}
+	countUnion, args, err := tx.childListUnion(selected, q.Parents, filter, "")
 	if err != nil {
 		return "", "", nil, err
 	}
-	from := fmt.Sprintf("FROM (%s) %s WHERE %s", union, tx.Dialect.QuoteIdent("child_rows"), where)
-	count := "SELECT COUNT(*) " + from
-	query := fmt.Sprintf("SELECT %s %s ORDER BY %s LIMIT ? OFFSET ?", selected, from, safeOrderBy)
-	return count, query, append(args, whereArgs...), nil
+	pageUnion, _, err := tx.childListUnion(selected, q.Parents, filter, childBranchPage(safeOrderBy, q))
+	if err != nil {
+		return "", "", nil, err
+	}
+	alias := tx.Dialect.QuoteIdent("child_rows")
+	count := fmt.Sprintf("SELECT COUNT(*) FROM (%s) %s", countUnion, alias)
+	query := fmt.Sprintf("SELECT %s FROM (%s) %s ORDER BY %s LIMIT ? OFFSET ?", selected, pageUnion, alias, safeOrderBy)
+	return count, query, args, nil
+}
+
+// childBranchFilter is the WHERE clause, over child columns only, that every
+// branch of the union applies to its own table.
+type childBranchFilter struct {
+	where string
+	args  []any
+}
+
+// childBranchPage orders and cuts one branch of the union to the rows the page could
+// take from it: the first offset+limit rows of the union, in the same order, are
+// among the first offset+limit rows of the branches together.
+func childBranchPage(orderBy string, q ChildListQuery) string {
+	if q.Limit <= 0 || q.Offset < 0 {
+		return ""
+	}
+	return fmt.Sprintf(" ORDER BY %s LIMIT %d", orderBy, q.Offset+q.Limit)
 }
 
 // scanChildListRow reads one row of the child list into a document.
@@ -131,7 +153,7 @@ func scanChildListRow(rows *sql.Rows, child *doctype.DocType, columns []string) 
 	return doc, nil
 }
 
-// childListWhere turns the filters into the outer WHERE clause over the union.
+// childListWhere turns the filters into the WHERE clause of each branch of the union.
 func childListWhere(filters string, valid map[string]bool, quote func(string) string) (string, []any, error) {
 	fs, err := ParseFilters(filters)
 	if err != nil {
@@ -160,20 +182,27 @@ func childListColumns(child *doctype.DocType) []string {
 }
 
 // childListUnion selects the columns from each parent's child table, keeping only rows
-// whose parent record is inside that parent's row scope.
-func (tx *TxManager) childListUnion(columns string, parents []ChildParent) (string, []any, error) {
+// that match the filter and whose parent record is inside that parent's row scope.
+// Each branch applies the filter itself, so it can use the table's indexes, and
+// ends with page (an ORDER BY and LIMIT, or nothing).
+func (tx *TxManager) childListUnion(columns string, parents []ChildParent, filter childBranchFilter, page string) (string, []any, error) {
 	selects := make([]string, 0, len(parents))
 	var args []any
 	for _, p := range parents {
-		sel := fmt.Sprintf("SELECT %s FROM %s", columns, tx.childTableName(p.DocType, p.Field))
+		sel := fmt.Sprintf("SELECT %s FROM %s WHERE (%s)", columns, tx.childTableName(p.DocType, p.Field), filter.where)
+		args = append(args, filter.args...)
 		scope, scopeArgs, err := tx.rowScopePredicate(p.DocType, p.Scope)
 		if err != nil {
 			return "", nil, err
 		}
 		if scope != "" {
-			sel += fmt.Sprintf(" WHERE %s IN (SELECT %s FROM %s WHERE %s)",
+			sel += fmt.Sprintf(" AND %s IN (SELECT %s FROM %s WHERE %s)",
 				tx.Dialect.QuoteIdent("parent"), tx.Dialect.QuoteIdent("name"), tx.tableName(p.DocType), scope)
 			args = append(args, scopeArgs...)
+		}
+		sel += page
+		if page != "" && len(parents) > 1 {
+			sel = "(" + sel + ")"
 		}
 		selects = append(selects, sel)
 	}

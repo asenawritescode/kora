@@ -2,6 +2,7 @@ package schema
 
 import (
 	"database/sql"
+	"slices"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -295,7 +296,7 @@ func TestComputeDiff_UniqueChildField(t *testing.T) {
 			dialect := newMySQLDialect()
 			resolve := func(string) *doctype.DocType { return child }
 			diff := ComputeDiff([]*doctype.DocType{sale}, resolve, live, dialect)
-			created := len(diff.NewIndexes[table]) == 1 && diff.NewIndexes[table][0].Unique
+			created := slices.ContainsFunc(diff.NewIndexes[table], func(idx IndexAdd) bool { return idx.Unique })
 			if created != tt.wantCreate {
 				t.Fatalf("creates the unique index = %v, want %v: %#v", created, tt.wantCreate, diff.NewIndexes)
 			}
@@ -305,6 +306,40 @@ func TestComputeDiff_UniqueChildField(t *testing.T) {
 			statements := diff.GenerateDDL([]*doctype.DocType{sale}, resolve, dialect)
 			if tt.wantCreate && !contains(statements[len(statements)-1], "CREATE UNIQUE INDEX `uq_tabSale__lines_reference` ON `tabSale__lines`") {
 				t.Fatalf("DDL = %#v, want the child table's unique index last", statements)
+			}
+		})
+	}
+}
+
+// Every child table is indexed on parent: a new one when it is created, an existing one
+// that has no index on parent at the next activation, and never twice.
+func TestComputeDiff_ChildTableParentIndex(t *testing.T) {
+	const table = "tabSale__lines"
+	line := &doctype.DocType{Name: "Sale Line", IsChildTable: true, Fields: []doctype.Field{{Fieldname: "item", Fieldtype: "Data"}}}
+	sale := &doctype.DocType{Name: "Sale", Fields: []doctype.Field{{Fieldname: "lines", Fieldtype: "Table", Options: "Sale Line"}}}
+	existing := func(parentIndexed bool) *TableInfo {
+		return &TableInfo{Name: table, Columns: map[string]*ColumnInfo{"parent": {Name: "parent", Indexed: parentIndexed}, "item": {Name: "item"}}}
+	}
+	for _, tt := range []struct {
+		name string
+		live *TableInfo
+		want bool
+	}{
+		{"new child table", nil, true},
+		{"existing child table without the index", existing(false), true},
+		{"existing child table with an index on parent", existing(true), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			live := map[string]*TableInfo{"tabSale": {Name: "tabSale", Columns: map[string]*ColumnInfo{}}}
+			if tt.live != nil {
+				live[table] = tt.live
+			}
+			dialect := newMySQLDialect()
+			resolve := func(string) *doctype.DocType { return line }
+			statements := ComputeDiff([]*doctype.DocType{sale}, resolve, live, dialect).GenerateDDL([]*doctype.DocType{sale}, resolve, dialect)
+			got := slices.Contains(statements, "CREATE INDEX `idx_tabSale__lines_parent` ON `tabSale__lines` (`parent`)")
+			if got != tt.want {
+				t.Fatalf("creates the parent index = %v, want %v: %#v", got, tt.want, statements)
 			}
 		})
 	}
