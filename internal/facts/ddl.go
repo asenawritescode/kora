@@ -16,7 +16,7 @@ import (
 var fixedColumns = [...]struct{ name, fieldtype string }{
 	{"record_id", "Data"}, {"line_id", "Data"}, {"legal_entity", "Data"}, {"owner", "Data"},
 	{"business_date", "Date"}, {"occurred_at", "Datetime"}, {"status", "Data"},
-	{"source_sequence", "Int"}, {"deleted", "Check"}, {doctype.LineTableColumn, "Data"},
+	{"source_sequence", "Int"}, {"deleted", "Check"},
 }
 
 // DDL returns the statements creating dt's fact and line tables. Run once: the index is not IF NOT EXISTS.
@@ -38,6 +38,8 @@ func createTable(dialect db.Dialect, table string, cols []doctype.FactColumn) []
 	for _, c := range fixedColumns {
 		defs = append(defs, columnDef(dialect, c.name, c.fieldtype))
 	}
+	// line_table is nullable, as on tables that gained it later: a writer that leaves it out stores NULL.
+	defs = append(defs, dialect.QuoteIdent(doctype.LineTableColumn)+" "+dialect.ColumnType(&doctype.Field{Fieldtype: "Data"}))
 	for _, c := range cols {
 		defs = append(defs, columnDef(dialect, c.Name, factFieldtype(c)))
 	}
