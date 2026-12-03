@@ -22,6 +22,9 @@ type koraOps struct {
 
 // newKoraOps builds the operations of one execution from its request and context.
 func newKoraOps(ctx context.Context, req ExecuteRequest) *koraOps {
+	if scoped, ok := req.Provider.(ContextScopedProvider); ok {
+		req.Provider = scoped.WithContext(ctx)
+	}
 	ops := &koraOps{req: req, logs: make([]LogEntry, 0)}
 	if req.Provider != nil {
 		ops.docs = req.Provider

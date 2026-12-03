@@ -11,6 +11,31 @@ import (
 
 var ErrTenantCapacity = errors.New("script tenant concurrency capacity exhausted")
 
+// MaxNestedScripts bounds how many scripts may run inside one another in one
+// operation, for example a hook whose save runs the saved record's own hook.
+const MaxNestedScripts = 8
+
+// ErrNestedTooDeep reports a script chain deeper than MaxNestedScripts.
+var ErrNestedTooDeep = fmt.Errorf("scripts nested more than %d deep", MaxNestedScripts)
+
+// heldSlot marks a context whose script holds a tenant slot of runner. A
+// script started with that context, such as the hook of a record the first
+// script saves, runs in the same slot instead of waiting for a second one,
+// which could never come once every slot is held by an outer script.
+type heldSlot struct {
+	runner *BudgetedRunner
+	tenant string
+	depth  int
+}
+
+type heldSlotKey struct{}
+
+// nestedIn returns the slot ctx holds for this runner and tenant, if any.
+func (r *BudgetedRunner) nestedIn(ctx context.Context, tenant string) (heldSlot, bool) {
+	held, ok := ctx.Value(heldSlotKey{}).(heldSlot)
+	return held, ok && held.runner == r && held.tenant == tenant
+}
+
 // ErrTimeLimit matches a TimeLimitError: a script was stopped at its time limit.
 var ErrTimeLimit = errors.New("script time limit reached")
 
@@ -142,6 +167,13 @@ func (r *BudgetedRunner) Execute(ctx context.Context, request ExecuteRequest) (*
 	if key == "" {
 		key = "_unspecified"
 	}
+	if held, nested := r.nestedIn(ctx, key); nested {
+		if held.depth >= MaxNestedScripts {
+			return nil, ErrNestedTooDeep
+		}
+		held.depth++
+		return r.run(ctx, held, request)
+	}
 
 	r.mu.Lock()
 	if r.closed {
@@ -200,16 +232,18 @@ func (r *BudgetedRunner) Execute(ctx context.Context, request ExecuteRequest) (*
 		r.mu.Unlock()
 		r.active.Done()
 	}()
-	return r.run(ctx, request)
+	return r.run(ctx, heldSlot{runner: r, tenant: key, depth: 1}, request)
 }
 
-// run executes an admitted request within its time limit.
-func (r *BudgetedRunner) run(ctx context.Context, request ExecuteRequest) (*ExecuteResult, error) {
+// run executes a request in the slot held, within its time limit. The
+// execution context carries the slot to scripts the request starts.
+func (r *BudgetedRunner) run(ctx context.Context, held heldSlot, request ExecuteRequest) (*ExecuteResult, error) {
 	requested := request.Timeout
 	request.Timeout = r.cfg.timeout(requested)
 	// The time limit is the script's own unless the caller's deadline is earlier.
 	parentDeadline, hasParentDeadline := ctx.Deadline()
 	ownDeadline := !hasParentDeadline || !parentDeadline.Before(time.Now().Add(request.Timeout))
+	ctx = context.WithValue(ctx, heldSlotKey{}, held)
 	execCtx, cancel := context.WithTimeout(ctx, request.Timeout)
 	stopClose := context.AfterFunc(r.ctx, cancel)
 	defer func() { stopClose(); cancel() }()

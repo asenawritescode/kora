@@ -399,10 +399,6 @@
   "internal/api::(*ManagementInspectHandler).resolveDeploymentEntry": {
    "cognitive": 20
   },
-  "internal/api::(*scriptProvider).DoHTTP": {
-   "cognitive": 16,
-   "cyclomatic": 16
-  },
   "internal/api::(importGrouping).assemble": {
    "cognitive": 39,
    "cyclomatic": 24
