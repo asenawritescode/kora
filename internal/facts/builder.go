@@ -305,6 +305,9 @@ func (b *Builder) ensure(ctx context.Context, dt *doctype.DocType) error {
 	if b.ready[dt] {
 		return nil
 	}
+	if err := dt.Facts.CheckColumns(); err != nil {
+		return fmt.Errorf("facts: fact model of %s: %w", dt.Name, err)
+	}
 	if err := b.execDDL(ctx, []string{summaryDDL(b.Dialect, dt)}); err != nil {
 		return err
 	}

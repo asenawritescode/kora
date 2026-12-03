@@ -434,7 +434,7 @@ func ImportConfigFromSnapshotContext(ctx context.Context, database *sql.DB, regi
 	}
 	liveRegistry.LoadFull(liveDocTypes, nil, nil)
 	if findings := doctype.ValidateSnapshotReferences(snapshot, liveRegistry); len(findings) > 0 {
-		return fmt.Errorf("configuration references are invalid: %s at %s targets %q", findings[0].Code, findings[0].Path, findings[0].Target)
+		return fmt.Errorf("configuration references are invalid: %s at %s targets %q: %s", findings[0].Code, findings[0].Path, findings[0].Target, findings[0].Message)
 	}
 	snapshotCopy := withScriptBodies(*snapshot, scriptBodyByHash)
 	snapshotCopy.WorkflowDefinitions = workflowDefinitions
