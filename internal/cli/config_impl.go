@@ -51,8 +51,7 @@ func runConfigExportContext(ctx context.Context, siteName, path string) error {
 		ctx = context.Background()
 	}
 
-	common_cfg := site.CommonConfigFromEnv()
-	siteCfg := site.ReconstructSiteConfig(siteName, common_cfg, nil)
+	siteCfg := resolveConfigSiteContext(ctx, siteName, "", site.CommonConfigFromEnv())
 
 	release, err := acquireSiteCLIWork(ctx, siteCfg, false)
 	if err != nil {
@@ -174,7 +173,7 @@ func runConfigImport(ctx context.Context, siteName, path, dbName string) (return
 	}
 	// Load site config.
 	common_cfg := site.CommonConfigFromEnv()
-	siteCfg := resolveConfigImportSiteConfigContext(ctx, siteName, dbName, common_cfg)
+	siteCfg := resolveConfigSiteContext(ctx, siteName, dbName, common_cfg)
 	tenantID := siteName
 	if info, ok := lookupRegisteredSiteContext(ctx, siteName, common_cfg); ok && info.SiteID != "" {
 		tenantID = info.SiteID
@@ -343,7 +342,11 @@ func addImportDefinitions(path string, snapshot *doctype.ConfigSnapshot) (map[st
 	return bodies, nil
 }
 
-func resolveConfigImportSiteConfigContext(ctx context.Context, siteName, dbName string, commonCfg *site.CommonConfig) *site.Config {
+// resolveConfigSiteContext finds a site through _kora_site_registry, the way
+// serve does, so every config subcommand reaches the tenant database the site
+// was created with. An unregistered site falls back to the name-derived
+// database; a non-empty dbName overrides either.
+func resolveConfigSiteContext(ctx context.Context, siteName, dbName string, commonCfg *site.CommonConfig) *site.Config {
 	if info, ok := lookupRegisteredSiteContext(ctx, siteName, commonCfg); ok {
 		cfg := site.ReconstructSiteConfigFromDBInfo(info, commonCfg)
 		if dbName != "" {
@@ -495,8 +498,7 @@ func runConfigVersionsContext(ctx context.Context, siteName string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	common_cfg := site.CommonConfigFromEnv()
-	siteCfg := site.ReconstructSiteConfig(siteName, common_cfg, nil)
+	siteCfg := resolveConfigSiteContext(ctx, siteName, "", site.CommonConfigFromEnv())
 	release, err := acquireSiteCLIWork(ctx, siteCfg, false)
 	if err != nil {
 		return err
@@ -555,8 +557,7 @@ func runConfigDiffContext(ctx context.Context, siteName, fromID, toID string) er
 	if fromID == "" || toID == "" {
 		return fmt.Errorf("--from and --to are required")
 	}
-	common_cfg := site.CommonConfigFromEnv()
-	siteCfg := site.ReconstructSiteConfig(siteName, common_cfg, nil)
+	siteCfg := resolveConfigSiteContext(ctx, siteName, "", site.CommonConfigFromEnv())
 	release, err := acquireSiteCLIWork(ctx, siteCfg, false)
 	if err != nil {
 		return err
@@ -606,8 +607,7 @@ func runConfigRollbackContext(ctx context.Context, siteName string, toVersion in
 	if toVersion < 1 {
 		return fmt.Errorf("--to-version must be >= 1")
 	}
-	common_cfg := site.CommonConfigFromEnv()
-	siteCfg := site.ReconstructSiteConfig(siteName, common_cfg, nil)
+	siteCfg := resolveConfigSiteContext(ctx, siteName, "", site.CommonConfigFromEnv())
 	release, err := acquireSiteCLIWork(ctx, siteCfg, true)
 	if err != nil {
 		return err
