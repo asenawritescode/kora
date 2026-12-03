@@ -167,9 +167,7 @@ while read -r pkg dir; do
     failed+=("$pkg (database setup)")
     continue
   fi
-  proof=()
-  [ "$pkg" = github.com/asenawritescode/kora/internal/cli ] && proof=(-v -run TestConfigDirImportLoadsOperations)
-  if ! go test -tags integration -count=1 -timeout 20m "${proof[@]}" "$pkg" </dev/null; then
+  if ! go test -tags integration -count=1 -timeout 20m "$pkg" </dev/null; then
     failed+=("$pkg")
   fi
 done <<<"$plan"
