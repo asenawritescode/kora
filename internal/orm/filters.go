@@ -78,7 +78,11 @@ func (fs *FilterSet) ToSQL() (string, []any, error) {
 // System columns (name, owner, creation, modified, modified_by, doc_status, idx)
 // and all data fields are considered valid.
 func (fs *FilterSet) ValidateFields(dt *doctype.DocType) error {
-	validCols := filterValidColumns(dt)
+	return fs.validateColumns(filterValidColumns(dt))
+}
+
+// validateColumns checks that every filter names a column in validCols.
+func (fs *FilterSet) validateColumns(validCols map[string]bool) error {
 	for _, f := range fs.Filters {
 		field, ok := f[0].(string)
 		if !ok {

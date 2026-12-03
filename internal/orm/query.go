@@ -1109,7 +1109,7 @@ func (tx *TxManager) GetListWithScope(dt *doctype.DocType, filters string, order
 	}
 
 	// Validate orderBy against known columns to prevent SQL injection.
-	safeOrderBy, err := validateOrderBy(orderBy, dt, tx.Dialect.QuoteIdent)
+	safeOrderBy, err := validateOrderBy(orderBy, validSortColumns(dt), tx.Dialect.QuoteIdent)
 	if err != nil {
 		return nil, 0, fmt.Errorf("invalid order_by: %w", err)
 	}
@@ -1255,12 +1255,11 @@ func validSortColumns(dt *doctype.DocType) map[string]bool {
 // validateOrderBy parses and validates an ORDER BY clause against known columns.
 // It returns a safe, backtick-quoted ORDER BY string suitable for SQL interpolation.
 // This prevents SQL injection via the order_by query parameter.
-func validateOrderBy(orderBy string, dt *doctype.DocType, quoteIdent func(string) string) (string, error) {
+func validateOrderBy(orderBy string, validCols map[string]bool, quoteIdent func(string) string) (string, error) {
 	if orderBy == "" {
 		return "", fmt.Errorf("order_by must not be empty")
 	}
 
-	validCols := validSortColumns(dt)
 	parts := strings.Split(orderBy, ",")
 	var safeParts []string
 
