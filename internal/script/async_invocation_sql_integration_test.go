@@ -191,6 +191,85 @@ func TestAsyncHookStoreTransactionsAndRecoveryAcrossDialects(t *testing.T) {
 	}
 }
 
+// TestAsyncHookClaimsRunInAppendOrderAcrossDialects proves a tenant's hooks
+// are claimed one at a time in append order: a running or retrying hook holds
+// back later ones, and a hook refused a script slot keeps its attempts.
+func TestAsyncHookClaimsRunInAppendOrderAcrossDialects(t *testing.T) {
+	for _, tc := range []struct{ name, driver, env string }{
+		{name: "mysql", driver: "mysql", env: "KORA_ASYNC_HOOK_DISPOSABLE_MYSQL_DSN"},
+		{name: "postgres", driver: "postgres", env: "KORA_ASYNC_HOOK_DISPOSABLE_POSTGRES_DSN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if dsn == "" {
+				t.Skipf("set %s to a fresh disposable database", tc.env)
+			}
+			database, err := sql.Open(tc.driver, dsn)
+			if err != nil {
+				t.Fatal("open disposable database:", err)
+			}
+			t.Cleanup(func() { _ = database.Close() })
+			ctx := t.Context()
+			dialect := db.Resolve(tc.driver)
+			store := &Store{DB: database, Dialect: dialect}
+			if err := store.EnsureAsyncHookInvocationSchema(ctx); err != nil {
+				t.Fatal("ensure lifecycle invocation schema:", err)
+			}
+			tenant := contract.TenantID("hook-order-" + contract.NewID())
+			var appended []AsyncHookInvocation
+			for range 3 {
+				invocation := integrationHookInvocation(tenant, contract.OperationID(contract.NewOperationID()))
+				tx, err := database.BeginTx(ctx, nil)
+				if err != nil {
+					t.Fatal("begin source transaction:", err)
+				}
+				if err := store.AppendAsyncHookTx(ctx, tx, invocation); err != nil {
+					_ = tx.Rollback()
+					t.Fatal("append invocation:", err)
+				}
+				if err := tx.Commit(); err != nil {
+					t.Fatal("commit source transaction:", err)
+				}
+				appended = append(appended, invocation)
+			}
+			none := func(why string) {
+				t.Helper()
+				claims, err := store.ClaimAsyncHooks(ctx, tenant, "other-worker", MaxAsyncHookBatch, time.Minute)
+				if err != nil || len(claims) != 0 {
+					t.Fatalf("%s: claims = %d, %v; want none", why, len(claims), err)
+				}
+			}
+			first := integrationClaim(t, ctx, store, tenant, "worker")
+			if first.Invocation.SourceOperation != appended[0].SourceOperation {
+				t.Fatal("first claim is not the oldest hook")
+			}
+			none("while the oldest hook runs")
+			if err := store.FinishAsyncHook(ctx, first, AsyncHookOutcome{Error: "busy", Retry: true, NotStarted: true}); err != nil {
+				t.Fatal("give back a hook that never started:", err)
+			}
+			none("while the oldest hook waits for its retry")
+			integrationMakeDue(t, ctx, database, dialect, tenant, first.Invocation.SourceOperation, first.Invocation.Sequence)
+			again := integrationClaim(t, ctx, store, tenant, "worker")
+			if again.Invocation.SourceOperation != appended[0].SourceOperation || again.Attempt != 1 {
+				t.Fatalf("retried claim = %s attempt %d; want the oldest hook, attempt 1", again.Invocation.SourceOperation, again.Attempt)
+			}
+			for i := range appended {
+				claim := again
+				if i > 0 {
+					claim = integrationClaim(t, ctx, store, tenant, "worker")
+				}
+				if claim.Invocation.SourceOperation != appended[i].SourceOperation {
+					t.Fatalf("claim %d is not hook %d in append order", i, i)
+				}
+				if err := store.FinishAsyncHook(ctx, claim, AsyncHookOutcome{Success: true}); err != nil {
+					t.Fatal("finish hook:", err)
+				}
+			}
+			none("after every hook finished")
+		})
+	}
+}
+
 func integrationHookInvocation(tenant contract.TenantID, source contract.OperationID) AsyncHookInvocation {
 	site := string(tenant)
 	return AsyncHookInvocation{

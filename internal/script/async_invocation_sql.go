@@ -95,16 +95,24 @@ func (s *Store) AppendAsyncHookTx(ctx context.Context, tx *sql.Tx, invocation As
 	if len(payload) > MaxAsyncHookPayloadBytes {
 		return fmt.Errorf("async hook invocation exceeds %d bytes", MaxAsyncHookPayloadBytes)
 	}
+	// created_at orders the tenant's hooks (see ClaimAsyncHooks); it is the
+	// time of this statement, which for one record follows its commit order.
 	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", invocation.TenantID, invocation.SourceOperation, invocation.Sequence)))
 	id := hex.EncodeToString(digest[:])
 	stamp := s.currentTimestamp()
-	query := `INSERT INTO _kora_script_invocation (id, tenant_id, source_operation_id, sequence_no, status, payload_json, attempts, lease_owner, lease_fence, lease_until, external_effect_started, next_attempt_at, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, 0, NULL, 0, NULL, FALSE, ` + stamp + `, '', ` + stamp + `, ` + stamp + `)`
+	query := `INSERT INTO _kora_script_invocation (id, tenant_id, source_operation_id, sequence_no, status, payload_json, attempts, lease_owner, lease_fence, lease_until, external_effect_started, next_attempt_at, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, 0, NULL, 0, NULL, FALSE, ` + stamp + `, '', ` + s.statementTimestamp() + `, ` + stamp + `)`
 	if _, err := tx.ExecContext(ctx, db.Rebind(s.Dialect, query), id, string(invocation.TenantID), string(invocation.SourceOperation), invocation.Sequence, string(payload)); err != nil {
 		return fmt.Errorf("persist async hook invocation: %w", err)
 	}
 	return nil
 }
 
+// ClaimAsyncHooks claims the tenant's oldest unfinished lifecycle hook, so a
+// tenant's hooks run one at a time in the order they were appended (for one
+// record: its commit order). While that hook is running or waiting for a
+// retry, nothing is claimed. limit bounds how many rows one claim inspects
+// past hooks it finds exhausted or malformed and marks failed; at most one
+// hook is claimed.
 func (s *Store) ClaimAsyncHooks(ctx context.Context, tenant contract.TenantID, owner string, limit uint16, lease time.Duration) ([]AsyncHookClaim, error) {
 	if s == nil || s.DB == nil || s.Dialect == nil || ctx == nil || owner == "" || len(owner) > 160 || limit == 0 || limit > MaxAsyncHookBatch || lease <= 0 {
 		return nil, errors.New("async hook claim requires a bounded tenant, owner, limit and lease")
@@ -122,76 +130,113 @@ func (s *Store) ClaimAsyncHooks(ctx context.Context, tenant contract.TenantID, o
 	if _, err := tx.ExecContext(ctx, db.Rebind(s.Dialect, uncertain), string(tenant)); err != nil {
 		return nil, fmt.Errorf("mark expired external async hooks uncertain: %w", err)
 	}
-	query := `SELECT id, payload_json, attempts, lease_fence, external_effect_started FROM _kora_script_invocation WHERE tenant_id = ? AND ((status = 'pending' AND next_attempt_at <= ` + stamp + `) OR (status = 'running' AND external_effect_started = FALSE AND lease_until <= ` + stamp + `)) ORDER BY next_attempt_at, id LIMIT ?`
-	if s.Dialect.DriverName() == "mysql" || s.Dialect.DriverName() == "postgres" {
-		query += " FOR UPDATE SKIP LOCKED"
-	}
-	rows, err := tx.QueryContext(ctx, db.Rebind(s.Dialect, query), string(tenant), limit)
+	items, err := s.unfinishedAsyncHooks(ctx, tx, tenant, limit)
 	if err != nil {
-		return nil, fmt.Errorf("select due async hooks: %w", err)
+		return nil, err
 	}
-	type selected struct {
-		id              string
-		payload         []byte
-		attempts, fence uint64
-		external        bool
-	}
-	items := make([]selected, 0, limit)
-	for rows.Next() {
-		var item selected
-		if err := rows.Scan(&item.id, &item.payload, &item.attempts, &item.fence, &item.external); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("scan due async hook: %w", err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("iterate due async hooks: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("close async hook cursor: %w", err)
-	}
-	claims := make([]AsyncHookClaim, 0, len(items))
+	claimer := headClaimer{store: s, tx: tx, tenant: tenant, owner: owner, lease: lease}
+	var claims []AsyncHookClaim
 	for _, item := range items {
-		if item.attempts >= uint64(MaxAsyncHookAttempts) {
-			terminal := `UPDATE _kora_script_invocation SET status = 'failed', lease_owner = NULL, lease_until = NULL, last_error = 'worker lease expired after maximum attempts', updated_at = ` + stamp + ` WHERE id = ? AND tenant_id = ? AND lease_fence = ? AND attempts = ? AND external_effect_started = FALSE AND ((status = 'pending' AND next_attempt_at <= ` + stamp + `) OR (status = 'running' AND lease_until <= ` + stamp + `))`
-			if _, err := tx.ExecContext(ctx, db.Rebind(s.Dialect, terminal), item.id, string(tenant), item.fence, item.attempts); err != nil {
-				return nil, fmt.Errorf("terminalize exhausted async hook: %w", err)
-			}
-			continue
+		if !item.due {
+			break // the head is running or waiting for its retry
 		}
-		var invocation AsyncHookInvocation
-		if err := json.Unmarshal(item.payload, &invocation); err != nil {
-			if terminalErr := s.failMalformedAsyncHook(ctx, tx, tenant, item.id, item.fence, "persisted lifecycle invocation JSON is invalid", stamp); terminalErr != nil {
-				return nil, terminalErr
-			}
-			continue
-		}
-		if invocation.TenantID != tenant {
-			if terminalErr := s.failMalformedAsyncHook(ctx, tx, tenant, item.id, item.fence, "persisted lifecycle invocation tenant does not match its tenant row", stamp); terminalErr != nil {
-				return nil, terminalErr
-			}
-			continue
-		}
-		leaseUpdate := `UPDATE _kora_script_invocation SET status = 'running', attempts = attempts + 1, lease_owner = ?, lease_fence = lease_fence + 1, lease_until = ` + s.leaseUpdateExpression() + `, external_effect_started = FALSE, updated_at = ` + stamp + ` WHERE id = ? AND tenant_id = ? AND lease_fence = ? AND ((status = 'pending' AND next_attempt_at <= ` + stamp + `) OR (status = 'running' AND external_effect_started = FALSE AND lease_until <= ` + stamp + `))`
-		result, err := tx.ExecContext(ctx, db.Rebind(s.Dialect, leaseUpdate), owner, s.leaseArgument(lease), item.id, string(tenant), item.fence)
+		claim, next, err := claimer.claim(ctx, item)
 		if err != nil {
-			return nil, fmt.Errorf("fence async hook claim: %w", err)
+			return nil, err
 		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return nil, fmt.Errorf("verify async hook claim: %w", err)
+		if claim != nil {
+			claims = append(claims, *claim)
 		}
-		if changed != 1 {
-			continue
+		if !next {
+			break
 		}
-		claims = append(claims, AsyncHookClaim{Invocation: invocation, Owner: owner, Fence: item.fence + 1, Attempt: uint8(item.attempts + 1), LeaseUntil: time.Now().UTC().Add(lease)})
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit async hook claims: %w", err)
 	}
 	return claims, nil
+}
+
+// unfinishedHook is one pending or running hook row, oldest first.
+type unfinishedHook struct {
+	id              string
+	payload         []byte
+	attempts, fence uint64
+	due             bool
+}
+
+// unfinishedAsyncHooks reads the tenant's oldest pending or running hooks in
+// append order. A plain read: the fenced UPDATE of claimHead decides a race.
+func (s *Store) unfinishedAsyncHooks(ctx context.Context, tx *sql.Tx, tenant contract.TenantID, limit uint16) ([]unfinishedHook, error) {
+	stamp := s.currentTimestamp()
+	query := `SELECT id, payload_json, attempts, lease_fence, CASE WHEN (status = 'pending' AND next_attempt_at <= ` + stamp + `) OR (status = 'running' AND external_effect_started = FALSE AND lease_until <= ` + stamp + `) THEN 1 ELSE 0 END FROM _kora_script_invocation WHERE tenant_id = ? AND status IN ('pending', 'running') ORDER BY created_at, source_operation_id, sequence_no LIMIT ?`
+	rows, err := tx.QueryContext(ctx, db.Rebind(s.Dialect, query), string(tenant), limit)
+	if err != nil {
+		return nil, fmt.Errorf("select unfinished async hooks: %w", err)
+	}
+	defer rows.Close()
+	var items []unfinishedHook
+	for rows.Next() {
+		var item unfinishedHook
+		var due int
+		if err := rows.Scan(&item.id, &item.payload, &item.attempts, &item.fence, &due); err != nil {
+			return nil, fmt.Errorf("scan unfinished async hook: %w", err)
+		}
+		item.due = due == 1
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate unfinished async hooks: %w", err)
+	}
+	return items, nil
+}
+
+// headClaimer claims the head of one tenant's hook queue for one worker.
+type headClaimer struct {
+	store  *Store
+	tx     *sql.Tx
+	tenant contract.TenantID
+	owner  string
+	lease  time.Duration
+}
+
+// claim claims the due head hook, or marks it failed when it is exhausted or
+// malformed. The bool reports whether the following hook is now the head.
+func (c headClaimer) claim(ctx context.Context, item unfinishedHook) (*AsyncHookClaim, bool, error) {
+	s, tx, tenant, owner, lease := c.store, c.tx, c.tenant, c.owner, c.lease
+	stamp := s.currentTimestamp()
+	if item.attempts >= uint64(MaxAsyncHookAttempts) {
+		terminal := `UPDATE _kora_script_invocation SET status = 'failed', lease_owner = NULL, lease_until = NULL, last_error = 'worker lease expired after maximum attempts', updated_at = ` + stamp + ` WHERE id = ? AND tenant_id = ? AND lease_fence = ? AND attempts = ? AND external_effect_started = FALSE AND ((status = 'pending' AND next_attempt_at <= ` + stamp + `) OR (status = 'running' AND lease_until <= ` + stamp + `))`
+		result, err := tx.ExecContext(ctx, db.Rebind(s.Dialect, terminal), item.id, string(tenant), item.fence, item.attempts)
+		if err != nil {
+			return nil, false, fmt.Errorf("terminalize exhausted async hook: %w", err)
+		}
+		changed, err := result.RowsAffected()
+		return nil, err == nil && changed == 1, err
+	}
+	var invocation AsyncHookInvocation
+	reason := ""
+	if err := json.Unmarshal(item.payload, &invocation); err != nil {
+		reason = "persisted lifecycle invocation JSON is invalid"
+	} else if invocation.TenantID != tenant {
+		reason = "persisted lifecycle invocation tenant does not match its tenant row"
+	}
+	if reason != "" {
+		return nil, true, s.failMalformedAsyncHook(ctx, tx, tenant, item.id, item.fence, reason, stamp)
+	}
+	leaseUpdate := `UPDATE _kora_script_invocation SET status = 'running', attempts = attempts + 1, lease_owner = ?, lease_fence = lease_fence + 1, lease_until = ` + s.leaseUpdateExpression() + `, external_effect_started = FALSE, updated_at = ` + stamp + ` WHERE id = ? AND tenant_id = ? AND lease_fence = ? AND ((status = 'pending' AND next_attempt_at <= ` + stamp + `) OR (status = 'running' AND external_effect_started = FALSE AND lease_until <= ` + stamp + `))`
+	result, err := tx.ExecContext(ctx, db.Rebind(s.Dialect, leaseUpdate), owner, s.leaseArgument(lease), item.id, string(tenant), item.fence)
+	if err != nil {
+		return nil, false, fmt.Errorf("fence async hook claim: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return nil, false, fmt.Errorf("verify async hook claim: %w", err)
+	}
+	if changed != 1 {
+		return nil, false, nil // another worker claimed the head
+	}
+	return &AsyncHookClaim{Invocation: invocation, Owner: owner, Fence: item.fence + 1, Attempt: uint8(item.attempts + 1), LeaseUntil: time.Now().UTC().Add(lease)}, false, nil
 }
 
 func (s *Store) failMalformedAsyncHook(ctx context.Context, tx *sql.Tx, tenant contract.TenantID, id string, fence uint64, reason, stamp string) error {
@@ -272,11 +317,8 @@ func (s *Store) FinishAsyncHook(ctx context.Context, claim AsyncHookClaim, outco
 	if s == nil || s.DB == nil || s.Dialect == nil || ctx == nil || claim.Owner == "" || claim.Fence == 0 {
 		return errors.New("async hook finish requires a valid fenced claim")
 	}
-	if outcome.Success && (outcome.Retry || outcome.Uncertain || outcome.Error != "") {
-		return errors.New("successful async hook cannot include failure metadata")
-	}
-	if outcome.RetryAfter < 0 || outcome.RetryAfter > maxAsyncHookRetryDelay {
-		return errors.New("async hook retry delay exceeds its bound")
+	if err := outcome.validate(); err != nil {
+		return err
 	}
 	outcome.Error = strings.ToValidUTF8(outcome.Error, "�")
 	if len(outcome.Error) > 2048 {
@@ -285,17 +327,14 @@ func (s *Store) FinishAsyncHook(ctx context.Context, claim AsyncHookClaim, outco
 			outcome.Error = outcome.Error[:len(outcome.Error)-1]
 		}
 	}
-	status := "failed"
-	if outcome.Uncertain {
-		status = "uncertain"
-	} else if outcome.Retry && claim.Attempt < MaxAsyncHookAttempts {
-		status = "pending"
-	} else if outcome.Success {
-		status = "succeeded"
-	}
+	status := outcome.status(claim.Attempt)
 	stamp := s.currentTimestamp()
 	nextAttempt := stamp
-	args := []any{status}
+	unused := 0 // a hook that never started gives its attempt back
+	if outcome.NotStarted {
+		unused = 1
+	}
+	args := []any{status, unused}
 	if status == "pending" {
 		if outcome.RetryAfter == 0 {
 			outcome.RetryAfter = time.Second
@@ -304,7 +343,7 @@ func (s *Store) FinishAsyncHook(ctx context.Context, claim AsyncHookClaim, outco
 		args = append(args, s.leaseArgument(outcome.RetryAfter))
 	}
 	args = append(args, outcome.Error, string(claim.Invocation.TenantID), string(claim.Invocation.SourceOperation), claim.Invocation.Sequence, claim.Owner, claim.Fence)
-	query := `UPDATE _kora_script_invocation SET status = ?, next_attempt_at = ` + nextAttempt + `, lease_owner = NULL, lease_until = NULL, last_error = ?, updated_at = ` + stamp + ` WHERE tenant_id = ? AND source_operation_id = ? AND sequence_no = ? AND status = 'running' AND lease_owner = ? AND lease_fence = ?`
+	query := `UPDATE _kora_script_invocation SET status = ?, attempts = attempts - ?, next_attempt_at = ` + nextAttempt + `, lease_owner = NULL, lease_until = NULL, last_error = ?, updated_at = ` + stamp + ` WHERE tenant_id = ? AND source_operation_id = ? AND sequence_no = ? AND status = 'running' AND lease_owner = ? AND lease_fence = ?`
 	if status == "pending" || status == "failed" {
 		query += ` AND lease_until > ` + stamp
 	}
@@ -320,6 +359,42 @@ func (s *Store) FinishAsyncHook(ctx context.Context, claim AsyncHookClaim, outco
 		return errors.New("async hook claim was lost or already completed")
 	}
 	return nil
+}
+
+// statementTimestamp is the time of the statement itself; PostgreSQL's
+// CURRENT_TIMESTAMP is the start of the transaction.
+func (s *Store) statementTimestamp() string {
+	if s.Dialect.DriverName() == "postgres" {
+		return "clock_timestamp()"
+	}
+	return s.currentTimestamp()
+}
+
+// validate rejects an outcome whose flags contradict each other.
+func (o AsyncHookOutcome) validate() error {
+	switch {
+	case o.Success && (o.Retry || o.Uncertain || o.NotStarted || o.Error != ""):
+		return errors.New("successful async hook cannot include failure metadata")
+	case o.NotStarted && o.Uncertain:
+		return errors.New("an async hook that never started cannot be uncertain")
+	case o.RetryAfter < 0 || o.RetryAfter > maxAsyncHookRetryDelay:
+		return errors.New("async hook retry delay exceeds its bound")
+	}
+	return nil
+}
+
+// status is the row status the outcome of the given attempt leaves.
+func (o AsyncHookOutcome) status(attempt uint8) string {
+	switch {
+	case o.Uncertain:
+		return "uncertain"
+	case o.NotStarted || o.Retry && attempt < MaxAsyncHookAttempts:
+		return "pending"
+	case o.Success:
+		return "succeeded"
+	default:
+		return "failed"
+	}
 }
 
 func (s *Store) currentTimestamp() string {
