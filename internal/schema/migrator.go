@@ -806,6 +806,9 @@ func (d *Diff) addMissingUniqueIndexes(tableName string, dt *doctype.DocType, li
 func (d *Diff) addChildColumns(childTableName string, childDT *doctype.DocType, existingTable *TableInfo, dialect db.SchemaDialect) {
 	d.addRelaxedColumns(childTableName, childDT.DataFields(), existingTable, dialect)
 	d.syncChildUniqueIndexes(childTableName, childDT, existingTable, db.LimitOf(dialect))
+	if parent := existingTable.Columns["parent"]; parent != nil && !parent.Indexed {
+		d.addChildParentIndex(childTableName)
+	}
 	for _, cf := range childDT.DataFields() {
 		if cf.Fieldtype == "Table" {
 			continue
@@ -828,10 +831,19 @@ func (d *Diff) addChildColumns(childTableName string, childDT *doctype.DocType, 
 	}
 }
 
-// addChildTable creates a child table with the unique indexes of its child type.
+// addChildTable creates a child table with its parent index and the unique
+// indexes of its child type.
 func (d *Diff) addChildTable(table string, childDT *doctype.DocType) {
 	d.NewTables = append(d.NewTables, table)
+	d.addChildParentIndex(table)
 	d.syncChildUniqueIndexes(table, childDT, nil, db.IdentifierLimit{}) // a new table has no index to find
+}
+
+// addChildParentIndex indexes a child table on parent, so reading the rows of
+// one parent record, and a child list filtered or scoped by parent, does not
+// scan the table.
+func (d *Diff) addChildParentIndex(table string) {
+	d.NewIndexes[table] = append(d.NewIndexes[table], IndexAdd{Table: table, Columns: []string{"parent"}})
 }
 
 // syncChildUniqueIndexes enforces the child type's unique fields on one child
