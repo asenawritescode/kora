@@ -338,8 +338,11 @@ type Field struct {
 	Label     string `yaml:"label"               json:"label"`
 	Options   string `yaml:"options"             json:"options"`
 	Reqd      bool   `yaml:"reqd"                json:"reqd"`
-	Unique    bool   `yaml:"unique"              json:"unique"`
-	Default   string `yaml:"default"             json:"default"`
+	// Unique is enforced by a database unique index; empty values never collide. On a child
+	// type's field it holds across every record of the parent type, per table field: each
+	// table field using the child type has its own table and index.
+	Unique  bool   `yaml:"unique"              json:"unique"`
+	Default string `yaml:"default"             json:"default"`
 	// DefaultToName fills a blank value with the record's name (its number) on save, so a
 	// reference people may type stays optional yet never empty. Data fields only.
 	DefaultToName            bool                    `yaml:"default_to_name" json:"default_to_name,omitempty"`

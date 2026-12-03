@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/doctype"
@@ -26,6 +27,10 @@ func PlanSnapshotActivation(database *sql.DB, dbName string, dialect db.Dialect,
 	var getDocType func(string) *doctype.DocType
 	if registry != nil {
 		getDocType = registry.Get
+	}
+	diff := ComputeDiff(snapshot.DocTypes, snapshotResolver(snapshot, getDocType), liveSchema, dialect)
+	if refusal := refuseDuplicateValues(database, dialect, diff, liveSchema); refusal != nil {
+		return nil, refusal
 	}
 	statements, err := GenerateSnapshotActivationDDL(snapshot, getDocType, liveSchema, dialect, changeList, revisionID)
 	if err != nil {
@@ -78,27 +83,7 @@ func GenerateSnapshotActivationDDL(snapshot *doctype.ConfigSnapshot, getDocType 
 	if snapshot == nil || dialect == nil {
 		return nil, fmt.Errorf("config activation planning requires a snapshot and dialect")
 	}
-	// Resolve child doctypes from the target snapshot first. During managed
-	// activation the runtime registry still represents the currently active
-	// version, so it cannot resolve child doctypes that are being introduced by
-	// this snapshot. Falling back to the registry remains useful for historical
-	// change-list processing and snapshots that retain references to existing
-	// doctypes outside the snapshot.
-	targetDocTypes := make(map[string]*doctype.DocType, len(snapshot.DocTypes))
-	for _, dt := range snapshot.DocTypes {
-		if dt != nil {
-			targetDocTypes[dt.Name] = dt
-		}
-	}
-	resolveDocType := func(name string) *doctype.DocType {
-		if dt := targetDocTypes[name]; dt != nil {
-			return dt
-		}
-		if getDocType != nil {
-			return getDocType(name)
-		}
-		return nil
-	}
+	resolveDocType := snapshotResolver(snapshot, getDocType)
 	diff := ComputeDiff(snapshot.DocTypes, resolveDocType, liveSchema, dialect)
 	statements := diff.GenerateDDL(snapshot.DocTypes, resolveDocType, dialect)
 	if changeList == "" {
@@ -158,6 +143,67 @@ func GenerateSnapshotActivationDDL(snapshot *doctype.ConfigSnapshot, getDocType 
 		}
 	}
 	return statements, nil
+}
+
+// snapshotResolver resolves child doctypes from the target snapshot first.
+// During managed activation the runtime registry still represents the
+// currently active version, so it cannot resolve child doctypes that are being
+// introduced by this snapshot. Falling back to the registry remains useful for
+// historical change-list processing and snapshots that retain references to
+// existing doctypes outside the snapshot.
+func snapshotResolver(snapshot *doctype.ConfigSnapshot, getDocType func(string) *doctype.DocType) func(string) *doctype.DocType {
+	targetDocTypes := make(map[string]*doctype.DocType, len(snapshot.DocTypes))
+	for _, dt := range snapshot.DocTypes {
+		if dt != nil {
+			targetDocTypes[dt.Name] = dt
+		}
+	}
+	return func(name string) *doctype.DocType {
+		if dt := targetDocTypes[name]; dt != nil {
+			return dt
+		}
+		if getDocType != nil {
+			return getDocType(name)
+		}
+		return nil
+	}
+}
+
+// DuplicateValuesError refuses an activation that would add a unique index to
+// a column whose stored rows already repeat a value: the index could not be
+// built. It is the Blocked tier: the duplicates must be changed first.
+type DuplicateValuesError struct {
+	Table  string // the table, tab<Type> or tab<Parent>__<tablefield>
+	Field  string
+	Values int // how many distinct values are stored more than once
+}
+
+func (e *DuplicateValuesError) Error() string {
+	return fmt.Sprintf("cannot make %s unique in %s: %d values are stored more than once; change the duplicates and activate again",
+		e.Field, strings.TrimPrefix(e.Table, "tab"), e.Values)
+}
+
+// refuseDuplicateValues checks each unique index the diff adds to a column that
+// already holds rows. Empty (NULL) values never collide, so they are ignored.
+func refuseDuplicateValues(database *sql.DB, dialect db.Dialect, diff *Diff, live map[string]*TableInfo) error {
+	for table, indexes := range diff.NewIndexes {
+		for _, idx := range indexes {
+			if !idx.Unique || live[table] == nil || live[table].Columns[idx.Columns[0]] == nil {
+				continue
+			}
+			column := dialect.QuoteIdent(idx.Columns[0])
+			query := fmt.Sprintf("SELECT COUNT(*) FROM (SELECT %[1]s FROM %[2]s WHERE %[1]s IS NOT NULL GROUP BY %[1]s HAVING COUNT(*) > 1) repeated", //nolint:gosec // identifiers only, quoted by the dialect
+				column, dialect.QuoteIdent(table))
+			var repeated int
+			if err := database.QueryRow(query).Scan(&repeated); err != nil {
+				return fmt.Errorf("checking %s.%s for duplicate values: %w", table, idx.Columns[0], err)
+			}
+			if repeated > 0 {
+				return &DuplicateValuesError{Table: table, Field: idx.Columns[0], Values: repeated}
+			}
+		}
+	}
+	return nil
 }
 
 // appendDocTypeQuarantineDDL retains removed DocType tables and child tables

@@ -85,14 +85,6 @@ func insertChildrenBatch(ex db.Queryer, parentDT *doctype.DocType, parentField s
 		columns = append(columns, f.Fieldname)
 	}
 
-	// Build list of update columns (non-key, non-parent) for upsert clause.
-	var updateCols []string
-	for _, col := range columns {
-		if col != "name" && col != "parent" && col != "parentfield" && col != "parenttype" {
-			updateCols = append(updateCols, col)
-		}
-	}
-
 	// Insert in chunks of 100.
 	const chunkSize = 100
 	for start := 0; start < len(children); start += chunkSize {
@@ -129,12 +121,13 @@ func insertChildrenBatch(ex db.Queryer, parentDT *doctype.DocType, parentField s
 			}
 		}
 
+		// A plain INSERT: on MySQL an upsert would also fire on a unique
+		// child field and overwrite the other row instead of refusing it.
 		query := fmt.Sprintf(
-			"INSERT INTO %s (%s) VALUES %s %s",
+			"INSERT INTO %s (%s) VALUES %s",
 			childTableName,
 			quotedColumns(dialect, columns),
 			strings.Join(placeholders, ", "),
-			dialect.UpsertClause([]string{"name"}, updateCols),
 		)
 
 		if _, err := ex.Exec(db.Rebind(dialect, query), values...); err != nil {
@@ -188,26 +181,17 @@ func reconcileChildren(ex db.Queryer, parentDT *doctype.DocType, parentField str
 		}
 	}
 
-	// INSERT new rows (in new but not in old).
-	toInsert := append([]*doctype.Document(nil), unnamedNewChildren...)
-	for name, child := range newByName {
-		if _, ok := oldByName[name]; !ok {
-			toInsert = append(toInsert, child)
-		}
-	}
-	if len(toInsert) > 0 {
-		if err := insertChildrenBatch(ex, parentDT, parentField, childDT, toInsert, parentName, dialect); err != nil {
+	// INSERT new rows: only unnamed ones. A named row is a stored row of this
+	// parent (checkChildRowNames), so one missing from old is updated below.
+	if len(unnamedNewChildren) > 0 {
+		if err := insertChildrenBatch(ex, parentDT, parentField, childDT, unnamedNewChildren, parentName, dialect); err != nil {
 			return fmt.Errorf("inserting new child rows: %w", err)
 		}
 	}
 
-	// UPDATE rows that exist in both but have changed.
+	// UPDATE rows that have changed, or that old does not list.
 	for name, newChild := range newByName {
-		oldChild, ok := oldByName[name]
-		if !ok {
-			continue
-		}
-		if documentsEqual(oldChild, newChild, childDT) {
+		if oldChild, ok := oldByName[name]; ok && documentsEqual(oldChild, newChild, childDT) {
 			continue
 		}
 		if err := updateChildRow(ex, childTableName, childDT, newChild, dialect); err != nil {
@@ -258,15 +242,30 @@ func (tx *TxManager) saveChildTable(dbTx *sql.Tx, dt *doctype.DocType, f doctype
 			return nil
 		}
 		if err := tx.insertChildRows(dbTx, dt, f, newChildren, doc.Name); err != nil {
-			return fmt.Errorf("inserting child rows in %s: %w", f.Fieldname, err)
+			return tx.childRowError(childDT, fmt.Errorf("inserting child rows in %s: %w", f.Fieldname, err))
 		}
 		return nil
 	}
 	// Diff-based reconciliation: only DELETE removed, INSERT new, UPDATE changed.
 	if err := reconcileChildren(dbTx, dt, f.Fieldname, childDT, oldChildren, newChildren, doc.Name, tx.Dialect); err != nil {
-		return fmt.Errorf("reconciling child rows in %s: %w", f.Fieldname, err)
+		return tx.childRowError(childDT, fmt.Errorf("reconciling child rows in %s: %w", f.Fieldname, err))
 	}
 	return nil
+}
+
+// childRowError reports a constraint a child row broke, such as a value of a
+// unique child field already used in the table, as a field error of the child
+// type, like the same error on a parent field. Other errors pass through.
+func (tx *TxManager) childRowError(childDT *doctype.DocType, err error) error {
+	validationErr := tx.Dialect.ParseError(err, childDT)
+	switch {
+	case validationErr == nil:
+		return err
+	case validationErr.Type == "UniqueConstraint":
+		return fmt.Errorf("%w: %w", ErrDuplicate, validationErr)
+	default:
+		return fmt.Errorf("%w: %w", ErrValidation, validationErr)
+	}
 }
 
 // checkChildRowNames refuses a named row that is not already a row of this

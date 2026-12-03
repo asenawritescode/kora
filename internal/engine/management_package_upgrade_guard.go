@@ -143,23 +143,54 @@ func packageUpgradeBlockers(ctx context.Context, live map[string]*schema.TableIn
 		}
 	}
 	var blockers []string
-	for _, dt := range incoming.DocTypes {
-		if dt == nil || live[dt.RawTableName()] == nil {
+	for _, table := range packageTables(incoming) {
+		if live[table.name] == nil {
 			continue
 		}
-		risky := riskyFields(dt, existing[dt.Name])
+		risky := riskyFields(table.fields, existing[table.fields.Name])
 		if len(risky) == 0 {
 			continue
 		}
-		records, err := count(ctx, dt.RawTableName())
+		records, err := count(ctx, table.name)
 		if err != nil {
 			return nil, err
 		}
 		if records > 0 {
-			blockers = append(blockers, fmt.Sprintf("%s has %d records and the package adds %s", dt.Name, records, strings.Join(risky, ", ")))
+			blockers = append(blockers, fmt.Sprintf("%s has %d records and the package adds %s", table.label, records, strings.Join(risky, ", ")))
 		}
 	}
 	return blockers, nil
+}
+
+// packageTable is one table a package's record types store rows in, with the type that gives its
+// columns: a record type's own table, or the child table of one of its table fields.
+type packageTable struct {
+	name, label string
+	fields      *doctype.DocType
+}
+
+// packageTables lists every table of the incoming record types. Child rows live in one table per
+// parent table field, so a child type's fields are checked against each of those tables.
+func packageTables(incoming *doctype.ConfigSnapshot) []packageTable {
+	byName := make(map[string]*doctype.DocType, len(incoming.DocTypes))
+	for _, dt := range incoming.DocTypes {
+		if dt != nil {
+			byName[dt.Name] = dt
+		}
+	}
+	var tables []packageTable
+	for _, dt := range incoming.DocTypes {
+		if dt == nil {
+			continue
+		}
+		tables = append(tables, packageTable{name: dt.RawTableName(), label: dt.Name, fields: dt})
+		for _, field := range dt.TableFields() {
+			if child := byName[field.Options]; child != nil {
+				tables = append(tables, packageTable{name: dt.RawChildTableName(field.Fieldname), label: dt.Name + " " + field.Fieldname, fields: child})
+			}
+		}
+	}
+	return tables
 }
 
 // riskyFields lists what the package brings to one record type that old records could not satisfy.

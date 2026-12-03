@@ -789,10 +789,14 @@ func TestParseMySQLKeyField(t *testing.T) {
 		{"unqualified table key", "Duplicate entry 'P-1' for key 'uq_tabProduct_reference'", "reference"},
 		{"field-only key", "Duplicate entry 'a@b.c' for key 'uq_email'", "email"},
 		{"no key in message", "Duplicate entry 'x'", ""},
+		{"child table key", "Duplicate entry 'R-1' for key 'tabSale__lines.uq_tabSale__lines_line_reference'", "line_reference"},
 	}
+	product := &doctype.DocType{Name: "Product", Fields: []doctype.Field{
+		{Fieldname: "reference", Fieldtype: "Data"}, {Fieldname: "line_reference", Fieldtype: "Data"},
+	}}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := parseMySQLKeyField(tc.msg, "tabProduct"); got != tc.want {
+			if got := parseMySQLKeyField(tc.msg, product); got != tc.want {
 				t.Fatalf("parseMySQLKeyField(%q) = %q, want %q", tc.msg, got, tc.want)
 			}
 		})
