@@ -805,8 +805,8 @@
    "cyclomatic": 21
   },
   "internal/auth::registerPasswordLoginRoute": {
-   "cognitive": 36,
-   "cyclomatic": 22
+   "cognitive": 35,
+   "cyclomatic": 21
   },
   "internal/auth::scanUserJSON": {
    "cognitive": 37,

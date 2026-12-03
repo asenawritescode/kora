@@ -47,3 +47,20 @@ func cleanupAuthRateLimits() {
 		}
 	}
 }
+
+// refundAuthRequest returns one slot taken by allowAuthRequest in the current
+// window.
+func refundAuthRequest(key string) {
+	authRateLimitMu.Lock()
+	defer authRateLimitMu.Unlock()
+	if entry, ok := authRateLimits[key]; ok && entry.count > 0 {
+		entry.count--
+	}
+}
+
+// forgetAuthRequest clears every slot recorded for key.
+func forgetAuthRequest(key string) {
+	authRateLimitMu.Lock()
+	defer authRateLimitMu.Unlock()
+	delete(authRateLimits, key)
+}
