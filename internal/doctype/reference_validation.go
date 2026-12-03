@@ -30,7 +30,7 @@ func (e *ReferenceValidationError) Error() string {
 		return "configuration references are invalid"
 	}
 	first := e.Findings[0]
-	return fmt.Sprintf("configuration reference validation failed: %s at %s", first.Code, first.Path)
+	return fmt.Sprintf("configuration reference validation failed: %s at %s: %s", first.Code, first.Path, first.Message)
 }
 
 // ValidateSnapshotReferences checks references in a candidate snapshot. The
@@ -184,12 +184,39 @@ func ValidateSnapshotReferences(candidate *ConfigSnapshot, live *Registry) []Ref
 		}
 	}
 
+	return sortFindings(append(findings, factFindings(candidate.DocTypes, getDoc)...))
+}
+
+// sortFindings orders findings by path, then code, and returns them.
+func sortFindings(findings []ReferenceFinding) []ReferenceFinding {
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].Path == findings[j].Path {
 			return findings[i].Code < findings[j].Code
 		}
 		return findings[i].Path < findings[j].Path
 	})
+	return findings
+}
+
+// factFindings checks the fact model each candidate record type declares. Generated models are built
+// from valid columns, so only declared ones are checked. getDoc resolves the record type of a lines table.
+func factFindings(doctypes []*DocType, getDoc func(string) *DocType) []ReferenceFinding {
+	var findings []ReferenceFinding
+	for _, dt := range doctypes {
+		if dt == nil || dt.Facts == nil || dt.Facts.Generated {
+			continue
+		}
+		lines := map[string]*DocType{}
+		if lf := dt.GetField(dt.Facts.Lines); lf != nil && lf.Fieldtype == "Table" {
+			if child := getDoc(lf.Options); child != nil {
+				lines[lf.Options] = child
+			}
+		}
+		for _, problem := range dt.Facts.Validate(dt, lines) {
+			findings = append(findings, ReferenceFinding{Code: "reference.facts_invalid", Severity: "error",
+				Path: "doctypes[" + dt.Name + "]." + problem.Field, TargetKind: "facts", Target: dt.Name, Message: problem.Message})
+		}
+	}
 	return findings
 }
 

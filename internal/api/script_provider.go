@@ -138,13 +138,15 @@ func (p *scriptProvider) GetList(doctypeName string, filters map[string]any, ord
 	if limit > 500 {
 		limit = 500 // cap to prevent memory exhaustion
 	}
-	scope, err := p.authorizeRead(dt)
+	// Convert map filters to JSON filter string (Kigae ORM format).
+	filterStr, err := mapToFilterString(filters)
 	if err != nil {
 		return nil, err
 	}
-
-	// Convert map filters to JSON filter string (Kigae ORM format).
-	filterStr, err := mapToFilterString(filters)
+	if dt.IsChildTable {
+		return p.getChildList(dt, orm.ChildListQuery{Filters: filterStr, OrderBy: orderBy, Limit: limit, Offset: offset})
+	}
+	scope, err := p.authorizeRead(dt)
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +159,31 @@ func (p *scriptProvider) GetList(doctypeName string, filters map[string]any, ord
 	result := make([]map[string]any, len(docs))
 	for i, doc := range docs {
 		result[i] = projectScriptReadDocument(dt, p.registry, doc.ToMap())
+	}
+	return result, nil
+}
+
+// getChildList reads the rows of a child record type from every parent the reader may read.
+// A child row is visible exactly when its parent record is; parents the reader cannot read
+// are left out, and when none is readable the last refusal is returned.
+func (p *scriptProvider) getChildList(child *doctype.DocType, q orm.ChildListQuery) ([]map[string]any, error) {
+	parents, err := childListParents(p.registry, child, p.authorizeRead)
+	if err != nil {
+		return nil, err
+	}
+	q.Parents = parents
+	docs, _, err := p.tx.GetChildList(child, q)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]map[string]any, len(docs))
+	for i, doc := range docs {
+		raw := doc.ToMap()
+		row := projectScriptReadDocument(child, p.registry, raw)
+		for _, key := range childLinkKeys {
+			row[key] = raw[key]
+		}
+		result[i] = row
 	}
 	return result, nil
 }

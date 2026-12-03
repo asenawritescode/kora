@@ -2,6 +2,7 @@ package script
 
 import (
 	"context"
+	"database/sql/driver"
 	"regexp"
 	"strings"
 	"testing"
@@ -88,5 +89,42 @@ func TestAppendAsyncHookInvocationRejectsInvalidGrant(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal("SQL expectations:", err)
+	}
+}
+
+func TestFinishAsyncHookStatusAndAttempt(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		attempt    uint8
+		outcome    AsyncHookOutcome
+		wantStatus string
+		giveBack   int
+	}{
+		{"busy tenant: retried, attempt given back", MaxAsyncHookAttempts, AsyncHookOutcome{Error: "busy", Retry: true, NotStarted: true}, "pending", 1},
+		{"script error: retried", 1, AsyncHookOutcome{Error: "boom", Retry: true}, "pending", 0},
+		{"script error on the last attempt: failed", MaxAsyncHookAttempts, AsyncHookOutcome{Error: "boom", Retry: true}, "failed", 0},
+		{"success", 1, AsyncHookOutcome{Success: true}, "succeeded", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal("create SQL mock:", err)
+			}
+			defer database.Close()
+			store := &Store{DB: database, Dialect: kdb.Resolve("mysql")}
+			claim := AsyncHookClaim{Invocation: AsyncHookInvocation{TenantID: "tenant-a", SourceOperation: "op-1", Sequence: 1}, Owner: "worker", Fence: 2, Attempt: tc.attempt}
+			args := []driver.Value{tc.wantStatus, tc.giveBack}
+			if tc.wantStatus == "pending" {
+				args = append(args, sqlmock.AnyArg())
+			}
+			args = append(args, tc.outcome.Error, "tenant-a", "op-1", uint16(1), "worker", uint64(2))
+			mock.ExpectExec(regexp.QuoteMeta("UPDATE _kora_script_invocation SET status = ?, attempts = attempts - ?")).WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, 1))
+			if err := store.FinishAsyncHook(context.Background(), claim, tc.outcome); err != nil {
+				t.Fatal(err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal("SQL expectations:", err)
+			}
+		})
 	}
 }

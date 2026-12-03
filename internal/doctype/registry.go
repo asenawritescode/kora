@@ -2,6 +2,7 @@ package doctype
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 
 	"github.com/asenawritescode/kora/contract"
@@ -192,6 +193,35 @@ func (r *Registry) GetChildDocType(parent *DocType, fieldName string) (*DocType,
 		return nil, fmt.Errorf("field %q on doctype %s is not a Table field", fieldName, parent.Name)
 	}
 	return r.ResolveLink(field.Options)
+}
+
+// ChildTableUse is one Table field of a parent record type that holds rows of a child type.
+type ChildTableUse struct {
+	Parent *DocType
+	Field  string
+}
+
+// ChildTableUses lists every Table field of a non-child record type whose rows are of
+// the named child type, sorted by parent name and field.
+func (r *Registry) ChildTableUses(child string) []ChildTableUse {
+	var uses []ChildTableUse
+	for _, parent := range r.All() {
+		if parent.IsChildTable {
+			continue
+		}
+		for _, field := range parent.TableFields() {
+			if field.Options == child {
+				uses = append(uses, ChildTableUse{Parent: parent, Field: field.Fieldname})
+			}
+		}
+	}
+	sort.Slice(uses, func(i, j int) bool {
+		if uses[i].Parent.Name != uses[j].Parent.Name {
+			return uses[i].Parent.Name < uses[j].Parent.Name
+		}
+		return uses[i].Field < uses[j].Field
+	})
+	return uses
 }
 
 // Remove removes a DocType from the registry.

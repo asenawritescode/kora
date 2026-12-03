@@ -64,8 +64,8 @@ func registerPasswordLoginRoute(auth *gin.RouterGroup, db *sql.DB, mailer MagicL
 		}
 		emailAddr := strings.TrimSpace(request.Email)
 		emailKey := strings.ToLower(emailAddr)
-		if !enforceAuthRateLimit(c, "password-login:ip:"+site+"\x00"+c.ClientIP(), authRateLimitMax, authRateLimitWindow) ||
-			!enforceAuthRateLimit(c, "password-login:email:"+site+"\x00"+emailKey, authRateLimitMax, authRateLimitWindow) {
+		limits := newPasswordLoginLimits(site, c.ClientIP(), emailKey)
+		if !limits.admit(c) {
 			return
 		}
 		if !passwordSignInAllowed(c) {
@@ -86,6 +86,7 @@ func registerPasswordLoginRoute(auth *gin.RouterGroup, db *sql.DB, mailer MagicL
 			c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "auth.invalid_credentials", "message": invalidPasswordLoginMessage}})
 			return
 		}
+		limits.succeeded()
 		if !account.emailVerified {
 			if mailer != nil && strings.TrimSpace(publicAppBaseURL) != "" {
 				if _, err := issueOneTimeLinkWithPublicAppBaseURL(c, targetDB, site, &account.user, mailer, publicAppBaseURL); err != nil {

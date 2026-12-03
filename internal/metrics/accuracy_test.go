@@ -17,12 +17,16 @@ func totalFixture(t *testing.T) Catalog {
 		{Fieldname: "status", Fieldtype: "Select"},
 		{Fieldname: "total", Label: "Total", Fieldtype: "Currency"},
 		{Fieldname: "items", Label: "Items", Fieldtype: "Table", Options: "Sale Item"},
+		{Fieldname: "payments", Label: "Payments", Fieldtype: "Table", Options: "Sale Payment"},
 	}, Facts: &doctype.FactModel{Time: "creation", StatusField: "status", Lines: "items",
-		Measures:   []doctype.FactMeasure{{Field: "total"}, {Field: "items.line_total"}},
+		Measures:   []doctype.FactMeasure{{Field: "total"}, {Field: "items.line_total"}, {Field: "payments.paid"}},
 		Dimensions: []doctype.FactDimension{{Field: "items.product"}}}})
 	reg.Register(&doctype.DocType{Name: "Sale Item", IsChildTable: true, Fields: []doctype.Field{
 		{Fieldname: "product", Label: "Product", Fieldtype: "Link", Options: "Product"},
 		{Fieldname: "line_total", Label: "Line total", Fieldtype: "Currency"},
+	}})
+	reg.Register(&doctype.DocType{Name: "Sale Payment", IsChildTable: true, Fields: []doctype.Field{
+		{Fieldname: "paid", Label: "Paid", Fieldtype: "Currency"},
 	}})
 	reg.Register(&doctype.DocType{Name: "Product", TitleField: "product_name", Fields: []doctype.Field{
 		{Fieldname: "product_name", Label: "Product name", Fieldtype: "Data"},
@@ -32,6 +36,7 @@ func totalFixture(t *testing.T) Catalog {
 		{Name: "sales", Label: "Sales", Type: KindSimple, Model: "Sale", Measure: &Measure{Agg: aggSum, Field: "total"},
 			Filters: []Filter{{Field: "status", Op: "in", Value: []any{"Paid"}}}},
 		{Name: "sales_by_line", Label: "Lines", Type: KindSimple, Model: "Sale", Measure: &Measure{Agg: aggSum, Field: "line_total"}},
+		{Name: "payments", Label: "Payments", Type: KindSimple, Model: "Sale", Measure: &Measure{Agg: aggSum, Field: "paid"}},
 		{Name: "bills", Label: "Bills", Type: KindSimple, Model: "Sale", Measure: &Measure{Agg: aggCount}},
 	}
 	return NewCatalog(defs, docs)
@@ -51,6 +56,8 @@ func TestPlanRefusesHeaderTotalSplitByLine(t *testing.T) {
 		{"header total by a header dimension is allowed", "sales", []string{"status"}, false},
 		{"line total by a line dimension is allowed", "sales_by_line", []string{"items.product"}, false},
 		{"count by a line dimension is allowed: it counts records", "bills", []string{"items.product"}, false},
+		{"another line table's total by a line dimension is refused", "payments", []string{"items.product"}, true},
+		{"another line table's total by a header dimension is allowed", "payments", []string{"status"}, false},
 		{"header total with no dimension is allowed", "sales", nil, false},
 	}
 	for _, tc := range tests {

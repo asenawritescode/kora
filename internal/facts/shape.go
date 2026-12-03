@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -40,13 +41,18 @@ type ModelSync struct {
 }
 
 // Sync evolves and enqueues every fact model that changed. A model held by another replica's lease is
-// skipped: that replica is syncing it.
+// skipped: that replica is syncing it. A model whose columns the fact tables cannot hold is skipped too,
+// before any DDL, so its existing tables and rows stay as they are; activation rejects such a model.
 func (s *ModelSync) Sync(ctx context.Context) error {
 	if err := s.ensure(ctx); err != nil {
 		return err
 	}
 	store := &JobStore{DB: s.DB, Dialect: s.Dialect}
 	for _, dt := range s.models() {
+		if err := dt.Facts.CheckColumns(); err != nil {
+			slog.Error("facts: fact model skipped; its tables are left unchanged", "model", dt.Name, "error", err)
+			continue
+		}
 		if err := s.syncModel(ctx, store, dt); err != nil {
 			return err
 		}

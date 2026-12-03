@@ -104,6 +104,7 @@ func (tx *TxManager) runComputedScript(rec script.Record, doctypeName string, do
 		Document: doc.ToMap(), User: tx.CurrentUser,
 		UserRoles: userRoles, Site: tx.SiteName,
 		Provider: provider, Libraries: libraries,
+		Timeout: time.Duration(rec.TimeoutMs) * time.Millisecond,
 	}
 	result, err := tx.ScriptRunner.Execute(cctx, req)
 	if err != nil {
@@ -312,9 +313,9 @@ func (tx *TxManager) runHooks(dt *doctype.DocType, event script.Event, doc *doct
 			Site:        tx.SiteName,
 			Provider:    provider,
 			Libraries:   libraries,
+			Timeout:     time.Duration(rec.TimeoutMs) * time.Millisecond,
 		}
 		if isValidationExtension {
-			req.Timeout = time.Duration(rec.TimeoutMs) * time.Millisecond
 			req.Deterministic = true
 		}
 

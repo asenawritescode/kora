@@ -1,6 +1,7 @@
 package print
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -88,5 +89,48 @@ func TestOutputLimit(t *testing.T) {
 	_, err := f.RenderText(Data{Doc: map[string]any{"n": n}}, Options{})
 	if err == nil || !strings.Contains(err.Error(), ErrRenderFailed) {
 		t.Errorf("err=%v", err)
+	}
+}
+
+// TestNumericValues: decimals arriving as json.Number behave as numbers in
+// printf, if, comparisons and the number helpers.
+func TestNumericValues(t *testing.T) {
+	doc := map[string]any{
+		"zero": json.Number("0"), "qty": json.Number("8517.37"), "neg": json.Number("-1234.5"),
+		"tiny": json.Number("-0.001"), "count": int64(3), "big": json.Number("12345678"),
+		"rows": []map[string]any{{"v": json.Number("2.5")}}, "list": []any{json.Number("0")},
+	}
+	for _, tc := range []struct{ tmpl, want string }{
+		{`{{ printf "%.4f" .doc.qty }}`, "8517.3700"},
+		{`{{ if .doc.zero }}y{{ else }}n{{ end }}{{ if .doc.qty }}y{{ end }}`, "ny"},
+		{`{{ eq .doc.zero 0 }} {{ eq .doc.zero 0.0 }} {{ eq .doc.zero "0" }} {{ ne .doc.qty 1 }}`, "true true true true"},
+		{`{{ gt .doc.qty 100 }} {{ lt .doc.neg 0 }} {{ ge .doc.count 3 }} {{ le .doc.count 2.5 }}`, "true true true false"},
+		{`{{ eq "a" "b" "a" }} {{ lt "a" "b" }}`, "true true"},
+		{`{{ .doc.qty }} {{ .doc.big }} {{ .doc.count }}`, "8517.37 12345678 3"},
+		{`{{ fixed 3 .doc.qty }}|{{ fixed 0 .doc.qty }}|{{ fixed 2 .doc.count }}|{{ fixed 3 "x" }}`, "8,517.370|8,517|3.00|x"},
+		{`{{ num .doc.neg }}|{{ money .doc.neg }}|{{ fixed 1 .doc.neg }}`, "-1,234.5|KES -1,234.50|-1,234.5"},
+		{`{{ money .doc.tiny }}|{{ fixed 1 .doc.tiny }}|{{ num .doc.tiny }}`, "KES 0.00|0.0|-0.001"},
+		{`{{ range .doc.rows }}{{ printf "%.1f" .v }}{{ end }}{{ range .doc.list }}{{ if . }}y{{ else }}n{{ end }}{{ end }}`, "2.5n"},
+	} {
+		f, err := Load([]byte("name: a\nfor: {record: X}\npaper: a4\ntext: '" + tc.tmpl + "'\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.tmpl, err)
+		}
+		got, err := f.RenderText(Data{Doc: doc}, Options{Currency: "KES", Precision: 2})
+		if err != nil || got != tc.want {
+			t.Errorf("%s = %q (err %v), want %q", tc.tmpl, got, err, tc.want)
+		}
+	}
+	if _, ok := doc["qty"].(json.Number); !ok {
+		t.Error("render modified the caller's data")
+	}
+}
+
+// TestCompareIncompatible: ordering a number against text is a render error,
+// as with the builtin.
+func TestCompareIncompatible(t *testing.T) {
+	f, _ := Load([]byte("name: a\nfor: {record: X}\npaper: a4\ntext: '{{ lt .doc.x \"a\" }}'\n"))
+	if _, err := f.RenderText(Data{Doc: map[string]any{"x": json.Number("1")}}, Options{}); err == nil {
+		t.Fatal("want error")
 	}
 }

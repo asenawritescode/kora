@@ -208,6 +208,31 @@ func TestPasswordLoginRateLimitsRepeatedAttempts(t *testing.T) {
 	if response.Header().Get("Retry-After") == "" {
 		t.Fatal("Retry-After header missing")
 	}
+	if code := errorCode(t, response); code != "auth.rate_limited" {
+		t.Fatalf("code = %q, want auth.rate_limited", code)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPasswordLoginRepeatedCorrectSignInsAreNotLimited(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := "pw-repeat-success"
+	router, mock := passwordLoginRouter(t, site, false)
+	for i := 0; i < 2*authRateLimitMax; i++ {
+		expectLocalSignInPolicy(mock, site, "")
+		mock.ExpectQuery(passwordLoginSelect).WithArgs(site, "amina@example.co.ke").WillReturnRows(
+			sqlmock.NewRows([]string{"name", "email", "full_name", "enabled", "roles", "password_hash", "email_verified_at"}).
+				AddRow("USER-1", "amina@example.co.ke", "Amina Hassan", true, "Sales User", string(hash), time.Now()))
+		mock.ExpectExec("INSERT INTO _kora_session").WillReturnResult(sqlmock.NewResult(1, 1))
+		if response := postPasswordLogin(router, `{"email":"amina@example.co.ke","password":"correct horse"}`, true); response.Code != http.StatusOK {
+			t.Fatalf("sign-in %d status = %d; body=%s", i+1, response.Code, response.Body.String())
+		}
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}

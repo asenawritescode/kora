@@ -1,4 +1,21 @@
 // Package print defines print-format templates and renders them to text.
+//
+// Templates read .doc, .receipt, .tenant, .now and .queries. Decimal values
+// are numbers: printf "%.3f" works, a zero is false in if, and eq, ne, lt,
+// le, gt and ge compare numbers by value (eq .qty 0 and eq .qty 0.0 agree).
+// Helpers, beside the allowed builtins:
+//
+//	left N v / right N v   pad or cut v to N characters
+//	center v, line         centre on the paper width; a full-width rule
+//	upper v, repeat N s    upper case; s repeated N times
+//	num v                  thousands separators, natural decimals: 8,517.37
+//	fixed N v              thousands separators, exactly N decimals (0-10):
+//	                       fixed 3 8517.37 = 8,517.370
+//	money v                fixed at the tenant's precision, currency prefix
+//	date v                 2006-01-02 15:04
+//
+// num, fixed and money print negatives with a leading minus (-1,234.50)
+// and never print a negative zero.
 package print
 
 import (

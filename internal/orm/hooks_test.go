@@ -620,3 +620,28 @@ func TestCaptureAsyncAfterHooksTxPropagatesAppendFailure(t *testing.T) {
 		t.Fatal("SQL expectations:", err)
 	}
 }
+
+func TestHookRunsWithItsOwnTimeout(t *testing.T) {
+	database, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("create sql mock: %v", err)
+	}
+	defer database.Close()
+	mock.ExpectQuery("SELECT name, site, script_type, doctype, event, method_path").WillReturnRows(sqlmock.NewRows([]string{"name"}))
+	mock.ExpectExec("INSERT INTO _kora_script_execution").WillReturnResult(sqlmock.NewResult(1, 1))
+	runner := &moduleExtensionRunner{}
+	tx := &TxManager{
+		ScriptRunner: runner,
+		ScriptStore:  &script.Store{DB: database, Dialect: kdb.Resolve("mysql")},
+		SiteName:     "test-site",
+		HookScriptsByDoctype: map[string][]script.Record{
+			"Task": {{Name: "close-period", ScriptType: script.TypeDocEvent, Event: script.EventBeforeSave, TimeoutMs: 45000}},
+		},
+	}
+	if err := tx.runHooks(&doctype.DocType{Name: "Task"}, script.EventBeforeSave, &doctype.Document{DocType: "Task", Name: "TASK-1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.requests) != 1 || runner.requests[0].Timeout != 45*time.Second {
+		t.Fatalf("hook requests = %+v, want one with the script's 45s timeout", runner.requests)
+	}
+}

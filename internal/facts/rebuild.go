@@ -54,7 +54,40 @@ func (r *Rebuilder) Run(ctx context.Context, job *Job) error {
 			r.afterChunk()
 		}
 	}
+	if job.Window.isZero() {
+		if err := r.sweep(ctx, job, dt); err != nil {
+			return r.fail(ctx, job, err)
+		}
+	}
 	return r.Store.Finish(ctx, job, JobDone, "")
+}
+
+// sweep tombstones the live fact rows a whole-model rebuild did not rewrite: rows of records, or of lines,
+// that the source no longer has. The rebuild writes every source row at the job's start sequence and newer
+// events write newer ones, so a live row older than the start is backed by nothing. The days such rows
+// counted on are marked dirty, so the summaries follow.
+func (r *Rebuilder) sweep(ctx context.Context, job *Job, dt *doctype.DocType) error {
+	tx, err := r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("facts: begin rebuild sweep: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Renewing the lease first fences the sweep like a chunk: a lost lease rolls it back.
+	if err := r.Store.advance(ctx, tx, job, job.Checkpoint, 0); err != nil {
+		return err
+	}
+	b := r.builder()
+	older := r.Dialect.QuoteIdent(sequenceColumn) + " < ?"
+	for _, table := range factTables(dt) {
+		stale := tombstoneRows{model: dt.Name, table: table, seq: job.StartSequence, cond: older, args: []any{job.StartSequence}}
+		if err := b.tombstone(ctx, tx, stale); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("facts: commit rebuild sweep: %w", err)
+	}
+	return nil
 }
 
 // size counts the source records the job covers and stores the count as its total, so progress has a
@@ -190,8 +223,8 @@ func (r *Rebuilder) names(ctx context.Context, tx *sql.Tx, dt *doctype.DocType, 
 	return names, rows.Err()
 }
 
-// records loads the parent rows named in names and, when the model has lines, their child rows under
-// the lines field, as the consumer's payload carries them.
+// records loads the parent rows named in names and, for each line table of the model, their child rows
+// under its Table field, as the consumer's payload carries them.
 func (r *Rebuilder) records(ctx context.Context, tx *sql.Tx, dt *doctype.DocType, names []string) (map[string]map[string]any, error) {
 	marks, args := inList(names)
 	parents, err := r.selectMaps(ctx, tx, fmt.Sprintf("SELECT * FROM %s WHERE name IN (%s)", r.Dialect.QuoteIdent(dt.RawTableName()), marks), args)
@@ -202,18 +235,16 @@ func (r *Rebuilder) records(ctx context.Context, tx *sql.Tx, dt *doctype.DocType
 	for _, row := range parents {
 		out[text(row["name"])] = row
 	}
-	lines := dt.Facts.Lines
-	if lines == "" {
-		return out, nil
-	}
-	children, err := r.selectMaps(ctx, tx, fmt.Sprintf("SELECT * FROM %s WHERE parentfield = ? AND parent IN (%s)",
-		r.Dialect.QuoteIdent(dt.RawChildTableName(lines)), marks), append([]any{lines}, args...))
-	if err != nil {
-		return nil, err
-	}
-	for _, child := range children {
-		parent := out[text(child["parent"])]
-		parent[lines] = append(childRows(parent, lines), child)
+	for _, lines := range dt.Facts.LineFields() {
+		children, err := r.selectMaps(ctx, tx, fmt.Sprintf("SELECT * FROM %s WHERE parentfield = ? AND parent IN (%s)",
+			r.Dialect.QuoteIdent(dt.RawChildTableName(lines)), marks), append([]any{lines}, args...))
+		if err != nil {
+			return nil, err
+		}
+		for _, child := range children {
+			parent := out[text(child["parent"])]
+			parent[lines] = append(childRows(parent, lines), child)
+		}
 	}
 	return out, nil
 }

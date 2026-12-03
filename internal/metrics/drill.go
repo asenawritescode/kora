@@ -174,12 +174,31 @@ func lineField(f *doctype.FactModel, column string) bool {
 	return false
 }
 
+// lineTable is the Table field a line measure column is summed from, or "" for a header measure.
+func lineTable(f *doctype.FactModel, column string) string {
+	for _, m := range f.Measures {
+		if m.ColumnName() == column {
+			return fieldPath(m.Field).table()
+		}
+	}
+	return ""
+}
+
 // fieldPath is a fact field as written in config: "total" on the record, "items.amount" on a child line.
 type fieldPath string
 
 // isLine reports whether the path names a child line field rather than a field of the record itself.
 func (p fieldPath) isLine() bool {
 	return strings.Contains(string(p), ".")
+}
+
+// table is the Table field a line path reads, or "" for a field of the record itself.
+func (p fieldPath) table() string {
+	table, _, _ := strings.Cut(string(p), ".")
+	if table == string(p) {
+		return ""
+	}
+	return table
 }
 
 // headerDimension reports whether column is a dimension read from the record itself, not its lines.

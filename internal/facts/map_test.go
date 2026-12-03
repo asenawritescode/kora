@@ -97,6 +97,18 @@ func TestMap(t *testing.T) {
 			},
 		},
 		{
+			name: "delete tombstones from the record the orm sends as data",
+			dt:   saleFacts(),
+			change: func() Change {
+				c := base
+				c.Deleted = true
+				c.Data = withLines(line("L1", "I1", "40.25"))
+				return c
+			}(),
+			header: "SAL-1|||u1|2026-11-18|Paid|deleted|line_amount=0,total=100.5|item=,register=R1",
+			lines:  []string{"SAL-1|L1||u1|2026-11-18|Paid|deleted|line_amount=40.25,total=0|item=I1,register=R1"},
+		},
+		{
 			name: "delete tombstones header and every line from the old row",
 			dt:   saleFacts(),
 			change: func() Change {
@@ -345,5 +357,42 @@ func TestMapRejectsLineWithoutName(t *testing.T) {
 				t.Fatalf("error = %v, want errLineWithoutID", err)
 			}
 		})
+	}
+}
+
+// TestMapReadsEveryLineTable maps a record with lines in two tables: each line row carries only its own
+// table's measures and dimensions, and a dropped line of the second table is tombstoned.
+func TestMapReadsEveryLineTable(t *testing.T) {
+	dt := saleFacts()
+	dt.Fields = append(dt.Fields, doctype.Field{Fieldname: "payments", Fieldtype: "Table", Options: "Sale Payment"})
+	dt.Facts.Measures = append(dt.Facts.Measures, doctype.FactMeasure{Field: "payments.amount", Name: "paid"})
+	dt.Facts.Dimensions = append(dt.Facts.Dimensions, doctype.FactDimension{Field: "payments.method"})
+	payment := func(name, method, amount string) map[string]any {
+		return map[string]any{"name": name, "method": method, "amount": amount}
+	}
+	record := func(payments ...any) map[string]any {
+		return map[string]any{"posting_date": "2026-11-18", "total": "100.50", "status": "Paid", "register": "R1",
+			"items": []any{line("L1", "I1", "40.25")}, "payments": payments}
+	}
+	change := Change{RecordID: "SAL-1", Owner: "u1", Sequence: 7, Data: record(payment("P1", "Cash", "60")),
+		OldData: record(payment("P1", "Cash", "60"), payment("P2", "Card", "40"))}
+	head, lines, err := Map(dt, change, tenanttime.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := summary(head); got != "SAL-1|||u1|2026-11-18|Paid|live|line_amount=0,paid=0,total=100.5|item=,method=,register=R1" {
+		t.Fatalf("header = %s", got)
+	}
+	var got []string
+	for _, r := range lines {
+		got = append(got, summary(r))
+	}
+	want := []string{
+		"SAL-1|L1||u1|2026-11-18|Paid|live|line_amount=40.25,paid=0,total=0|item=I1,method=,register=R1",
+		"SAL-1|P1||u1|2026-11-18|Paid|live|line_amount=0,paid=60,total=0|item=,method=Cash,register=R1",
+		"SAL-1|P2||u1|2026-11-18|Paid|deleted|line_amount=0,paid=40,total=0|item=,method=Card,register=R1",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("lines =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

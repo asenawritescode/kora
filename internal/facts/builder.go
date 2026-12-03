@@ -82,6 +82,9 @@ func (b *Builder) Consume(ctx context.Context, tx *sql.Tx, event contract.EventE
 	if change.Owner, change.Created, err = b.author(ctx, tx, dt, change); err != nil {
 		return err
 	}
+	if change.Deleted {
+		return b.consumeDelete(ctx, tx, dt, change, clock)
+	}
 	head, lines, err := Map(dt, change, clock)
 	if err != nil {
 		return fmt.Errorf("facts: %s %s: %w", dt.Name, change.RecordID, err)
@@ -111,6 +114,77 @@ func (b *Builder) writeRows(ctx context.Context, tx *sql.Tx, dt *doctype.DocType
 		}
 	}
 	return nil
+}
+
+// consumeDelete tombstones every stored row of the deleted record, whatever its payload holds, and marks
+// the days they counted on. When the payload maps to a business date its rows are written as tombstones
+// too, so a late event older than the delete cannot bring the record back.
+func (b *Builder) consumeDelete(ctx context.Context, tx *sql.Tx, dt *doctype.DocType, change Change, clock tenanttime.Clock) error {
+	for _, table := range factTables(dt) {
+		if err := b.tombstone(ctx, tx, tombstoneRows{model: dt.Name, table: table, seq: change.Sequence, cond: "record_id = ?", args: []any{change.RecordID}}); err != nil {
+			return err
+		}
+	}
+	// A payload that cannot be mapped has no rows to fence; the stored ones are tombstoned above.
+	if head, lines, err := Map(dt, change, clock); err == nil && head.BusinessDate != (tenanttime.Date{}) {
+		return b.writeRows(ctx, tx, dt, head, lines)
+	}
+	return nil
+}
+
+// tombstoneRows selects the live rows of one fact table to tombstone at seq: those matching cond, a SQL
+// condition on the fact table with ? placeholders for args, that are not newer than seq.
+type tombstoneRows struct {
+	model, table string
+	seq          int64
+	cond         string
+	args         []any
+}
+
+// tombstone marks the selected rows as deleted at their seq, and marks the days they counted on dirty so
+// their summaries are recomputed.
+func (b *Builder) tombstone(ctx context.Context, tx *sql.Tx, sel tombstoneRows) error {
+	q := b.Dialect.QuoteIdent
+	where := fmt.Sprintf("%s = ? AND %s <= ? AND (%s)", q("deleted"), q(sequenceColumn), sel.cond)
+	whereArgs := append([]any{db.BoolParam(b.Dialect, false), sel.seq}, sel.args...)
+	days, err := b.days(ctx, tx, fmt.Sprintf("SELECT DISTINCT %s FROM %s WHERE %s", q("business_date"), q(sel.table), where), whereArgs) //nolint:gosec // identifiers only, quoted by the dialect
+	if err != nil {
+		return err
+	}
+	update := fmt.Sprintf("UPDATE %s SET %s = ?, %s = ? WHERE %s", q(sel.table), q("deleted"), q(sequenceColumn), where) //nolint:gosec // identifiers only, quoted by the dialect
+	if err := b.exec(ctx, tx, update, append([]any{db.BoolParam(b.Dialect, true), sel.seq}, whereArgs...)); err != nil {
+		return err
+	}
+	return b.markDirtyDates(ctx, tx, sel.model, days)
+}
+
+// days reads the business dates a query returns.
+func (b *Builder) days(ctx context.Context, tx *sql.Tx, query string, args []any) ([]tenanttime.Date, error) {
+	rows, err := tx.QueryContext(ctx, db.Rebind(b.Dialect, query), args...)
+	if err != nil {
+		return nil, fmt.Errorf("facts: read tombstoned days: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var days []tenanttime.Date
+	for rows.Next() {
+		var day any
+		if err = rows.Scan(&day); err != nil {
+			return nil, fmt.Errorf("facts: scan tombstoned day: %w", err)
+		}
+		if t := instant(day); !t.IsZero() {
+			days = append(days, tenanttime.Date{Year: t.Year(), Month: t.Month(), Day: t.Day()})
+		}
+	}
+	return days, rows.Err()
+}
+
+// factTables lists the fact tables of dt: the header table, then the line table when the model has lines.
+func factTables(dt *doctype.DocType) []string {
+	tables := []string{dt.Facts.TableName(dt)}
+	if dt.Facts.Lines != "" {
+		tables = append(tables, dt.Facts.LineTableName(dt))
+	}
+	return tables
 }
 
 // leftDate is the day a record left when this change moved it, or the zero Date.
@@ -231,6 +305,9 @@ func (b *Builder) ensure(ctx context.Context, dt *doctype.DocType) error {
 	if b.ready[dt] {
 		return nil
 	}
+	if err := dt.Facts.CheckColumns(); err != nil {
+		return fmt.Errorf("facts: fact model of %s: %w", dt.Name, err)
+	}
 	if err := b.execDDL(ctx, []string{summaryDDL(b.Dialect, dt)}); err != nil {
 		return err
 	}
@@ -273,11 +350,7 @@ func (b *Builder) execDDL(ctx context.Context, stmts []string) error {
 // the DDL. A table that already has it reports a duplicate index, which is the success case, so the
 // step runs on every start.
 func (b *Builder) ensureSequenceIndexes(ctx context.Context, dt *doctype.DocType) error {
-	tables := []string{dt.Facts.TableName(dt)}
-	if dt.Facts.Lines != "" {
-		tables = append(tables, dt.Facts.LineTableName(dt))
-	}
-	for _, table := range tables {
+	for _, table := range factTables(dt) {
 		if _, err := b.DB.ExecContext(ctx, b.Dialect.CreateIndex(table, sequenceColumn, false)); err != nil && !b.Dialect.IsDuplicateIndex(err) {
 			return fmt.Errorf("facts: index %s of %s: %w", sequenceColumn, table, err)
 		}

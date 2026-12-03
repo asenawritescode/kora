@@ -1,0 +1,178 @@
+=== ../../config/pos/print_formats/sale_receipt.yaml (text)
+                  CORNER SHOP
+                2026-12-03 09:30
+------------------------------------------------
+Receipt: DOC-0001
+------------------------------------------------
+Tea                          2        KES 240.50
+Sample                       1          KES 0.00
+------------------------------------------------
+TOTAL                               KES 1,240.50
+Cash                                KES 1,000.00
+Card                                  KES 240.50
+------------------------------------------------
+                   Thank you
+=== (html)
+<article class="receipt">
+  <h1>Corner Shop</h1>
+  <p>Receipt DOC-0001 &middot; 2026-12-03 09:30</p>
+  <table>
+    <tr><td>Tea</td><td>2</td><td>KES 240.50</td></tr>
+    <tr><td>Sample</td><td>1</td><td>KES 0.00</td></tr>
+  </table>
+  <p><strong>Total KES 1,240.50</strong></p>
+  <p>Cash KES 1,000.00</p>
+  <p>Card KES 240.50</p>
+  <p>Thank you</p>
+</article>
+
+=== ../../config/pos/print_formats/sale_record_receipt.yaml (text)
+                  CORNER SHOP
+                2026-12-03 09:30
+------------------------------------------------
+Receipt: DOC-0001
+------------------------------------------------
+Tea                          2        KES 240.50
+Sample                       1          KES 0.00
+------------------------------------------------
+TOTAL                               KES 1,240.50
+Cash                                KES 1,000.00
+Card                                  KES 240.50
+------------------------------------------------
+                   Thank you
+=== (html)
+<article class="receipt">
+  <h1>Corner Shop</h1>
+  <p>Receipt DOC-0001 &middot; 2026-12-03 09:30</p>
+  <table>
+    <tr><td>Tea</td><td>2</td><td>KES 240.50</td></tr>
+    <tr><td>Sample</td><td>1</td><td>KES 0.00</td></tr>
+  </table>
+  <p><strong>Total KES 1,240.50</strong></p>
+  <p>Cash KES 1,000.00</p>
+  <p>Card KES 240.50</p>
+  <p>Thank you</p>
+</article>
+
+=== ../../config/pos/print_formats/z_report.yaml (text)
+                  CORNER SHOP
+                    Z REPORT
+                2026-12-03 09:30
+------------------------------------------------
+Till: DOC-0001
+------------------------------------------------
+SALES
+Cash                         3      KES 1,500.00
+Card                         1        KES 240.50
+REFUNDS
+Cash                         1        KES -20.00
+BY ACCOUNT
+Till 1                       2          KES 0.00
+Mobile - manually recorded
+Bank                         1         KES 99.99
+Card
+------------------------------------------------
+Opening float                         KES 500.00
+Expected cash                      KES 12,345.68
+Counted                            KES 12,300.00
+VARIANCE                              KES -45.68
+------------------------------------------------
+=== (html)
+<article class="z-report">
+  <h1>Corner Shop &middot; Z report</h1>
+  <p>Till DOC-0001 &middot; 2026-12-03 09:30</p>
+  <h2>SALES</h2>
+  <table class="sales">
+    <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+    <tr><td>Cash</td><td>3</td><td>KES 1,500.00</td></tr>
+    <tr><td>Card</td><td>1</td><td>KES 240.50</td></tr>
+    </tbody>
+  </table>
+  <h2>REFUNDS</h2>
+  <table class="refunds">
+    <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+    <tr><td>Cash</td><td>1</td><td>KES -20.00</td></tr>
+    </tbody>
+  </table>
+  <h2>BY ACCOUNT</h2>
+  <table class="by-account">
+    <thead><tr><th scope="col">Account</th><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+    <tr><td>Till 1</td><td>Mobile (manually recorded)</td><td>2</td><td>KES 0.00</td></tr>
+    <tr><td>Bank</td><td>Card</td><td>1</td><td>KES 99.99</td></tr>
+    </tbody>
+  </table>
+  <h2>Totals</h2>
+  <table class="totals">
+    <tbody>
+      <tr><th scope="row">Opening float</th><td>KES 500.00</td></tr>
+      <tr><th scope="row">Expected cash</th><td>KES 12,345.68</td></tr>
+      <tr><th scope="row">Counted cash</th><td>KES 12,300.00</td></tr>
+      <tr class="variance"><th scope="row">Variance</th><td><strong>KES -45.68</strong></td></tr>
+    </tbody>
+  </table>
+</article>
+
+=== ../../config/pos/print_formats/z_report_reprint.yaml (text)
+                  CORNER SHOP
+                    Z REPORT
+                2026-12-03 09:30
+------------------------------------------------
+Till: DOC-0001
+------------------------------------------------
+SALES
+Cash                         3      KES 1,500.00
+Card                         1        KES 240.50
+REFUNDS
+Cash                         1        KES -20.00
+BY ACCOUNT
+Till 1                       2          KES 0.00
+Mobile - manually recorded
+Bank                         1         KES 99.99
+Card
+------------------------------------------------
+Opening float                         KES 500.00
+Expected cash                      KES 12,345.68
+Counted                            KES 12,300.00
+VARIANCE                              KES -45.68
+------------------------------------------------
+=== (html)
+<article class="z-report">
+  <h1>Corner Shop &middot; Z report</h1>
+  <p>Till DOC-0001 &middot; 2026-12-03 09:30</p>
+  <h2>SALES</h2>
+  <table class="sales">
+    <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+    <tr><td>Cash</td><td>3</td><td>KES 1,500.00</td></tr>
+    <tr><td>Card</td><td>1</td><td>KES 240.50</td></tr>
+    </tbody>
+  </table>
+  <h2>REFUNDS</h2>
+  <table class="refunds">
+    <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+    <tr><td>Cash</td><td>1</td><td>KES -20.00</td></tr>
+    </tbody>
+  </table>
+  <h2>BY ACCOUNT</h2>
+  <table class="by-account">
+    <thead><tr><th scope="col">Account</th><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+    <tr><td>Till 1</td><td>Mobile (manually recorded)</td><td>2</td><td>KES 0.00</td></tr>
+    <tr><td>Bank</td><td>Card</td><td>1</td><td>KES 99.99</td></tr>
+    </tbody>
+  </table>
+  <h2>Totals</h2>
+  <table class="totals">
+    <tbody>
+      <tr><th scope="row">Opening float</th><td>KES 500.00</td></tr>
+      <tr><th scope="row">Expected cash</th><td>KES 12,345.68</td></tr>
+      <tr><th scope="row">Counted cash</th><td>KES 12,300.00</td></tr>
+      <tr class="variance"><th scope="row">Variance</th><td><strong>KES -45.68</strong></td></tr>
+    </tbody>
+  </table>
+</article>
+

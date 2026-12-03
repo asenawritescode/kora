@@ -99,6 +99,8 @@ Request  → Recovery → RequestID → SecurityHeaders → CORS → SiteRouter 
          → /api/auth: public (no guard)
 ```
 
+**Password sign-in limits** (`POST /api/auth/login`, `internal/auth/password_login_limits.go`), per site and 10-minute window: an account (email) takes at most 8 failed attempts, and a correct password clears them; a client IP takes at most 8 failed attempts across all accounts (a correct password returns only its own slot); a client IP takes at most 64 attempts in total. Successful sign-ins never lock an account. Refusals answer 429 `auth.rate_limited` with `Retry-After` and `retry_after_seconds`.
+
 ### Multi-Site Routing
 
 Three methods coexist:
@@ -310,6 +312,7 @@ JavaScript runtime: QuickJS compiled to WebAssembly and run under wazero (defaul
 
 - **Script types**: Event hooks, custom API methods, scheduled scripts, and computed fields. Automations are defined and run by the Engine v2 workflow system; scripts are not workflow steps.
 - **Sandboxing**: Memory limits, CPU limits, timeout enforcement, no filesystem or network access
+- **Time limit**: each script runs for its own `timeout_ms` (default 5 s, `KORA_SCRIPT_TIMEOUT_MS`), up to a ceiling equal to the HTTP write timeout (`KORA_WRITE_TIMEOUT`, default 60 s) and never above 4 min. A script stopped at its limit fails with `script "<name>" stopped at its time limit of …`, naming the ceiling.
 - **Admin UI**: the script editor, test runner and console log viewer are in Studio (Settings → Scripts)
 
 #### Event Hooks
@@ -328,6 +331,8 @@ Scripts can hook into document lifecycle events:
 | `on_cancel` | When a document is cancelled via workflow |
 
 Hooks receive the document as context and can modify it, validate it, or perform side effects.
+
+`after_insert`, `after_save` and `after_delete` run after the response, from a durable queue (`_kora_script_invocation`) written in the record's own transaction, so a committed save never loses its hooks. A tenant's queued hooks run one at a time in the order they were queued (for one record: its commit order); a hook that is running or waiting to retry holds back the later ones. A failing hook is retried up to 5 times with backoff and then marked `failed`; a hook that could not start because the tenant's script slots were busy is retried without using an attempt.
 
 #### Custom API Methods
 
