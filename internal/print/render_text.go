@@ -30,7 +30,14 @@ type Data struct {
 }
 
 func (d Data) tmplValue() map[string]any {
-	return map[string]any{"doc": d.Doc, "receipt": d.Receipt, "tenant": d.Tenant, "now": d.Now, "queries": d.Queries}
+	var queries map[string][]map[string]any
+	if d.Queries != nil {
+		queries = make(map[string][]map[string]any, len(d.Queries))
+		for k, rows := range d.Queries {
+			queries[k], _ = templateValue(rows).([]map[string]any) // rows stay rows
+		}
+	}
+	return map[string]any{"doc": templateValue(d.Doc), "receipt": templateValue(d.Receipt), "tenant": templateValue(d.Tenant), "now": d.Now, "queries": queries}
 }
 
 // RenderText renders the text template at the paper width.
@@ -84,8 +91,11 @@ func fit(n int, s string) string {
 	return s
 }
 
+// maxFixedDecimals bounds the decimals of the fixed helper.
+const maxFixedDecimals = 10
+
 func funcMap(cols int, opt Options) template.FuncMap {
-	return template.FuncMap{
+	m := template.FuncMap{
 		"left": func(n int, v any) string {
 			s := fit(n, fmt.Sprint(v))
 			return s + strings.Repeat(" ", n-utf8.RuneCountInString(s))
@@ -108,6 +118,9 @@ func funcMap(cols int, opt Options) template.FuncMap {
 			return strings.Repeat(s, n)
 		},
 		"num": func(v any) string { return formatNum(v, -1) },
+		"fixed": func(n int, v any) string {
+			return formatNum(v, min(max(n, 0), maxFixedDecimals))
+		},
 		"money": func(v any) string {
 			s := formatNum(v, opt.Precision)
 			if opt.Currency != "" {
@@ -122,6 +135,10 @@ func funcMap(cols int, opt Options) template.FuncMap {
 			return fmt.Sprint(v)
 		},
 	}
+	for name, fn := range comparisonFuncs() {
+		m[name] = fn
+	}
+	return m
 }
 
 // formatNum formats with thousands separators; prec<0 keeps natural decimals.
@@ -142,6 +159,9 @@ func formatNum(v any, prec int) string {
 		b.WriteRune(c)
 	}
 	out := b.String()
+	if strings.Trim(ip+fp, "0") == "" {
+		neg = false // no "-0.00"
+	}
 	if fp != "" {
 		out += "." + fp
 	}
