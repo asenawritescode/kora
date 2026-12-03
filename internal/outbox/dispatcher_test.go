@@ -3,6 +3,7 @@ package outbox
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -29,6 +30,26 @@ func (a *dispatcherAdmissionProbe) Acquire(context.Context) (func(), error) {
 			a.active.Add(-1)
 		}
 	}, nil
+}
+
+// dueEvent is one event a mocked dispatch selection returns.
+type dueEvent struct {
+	id, payload string
+	sequence    int64
+}
+
+// expectDispatchSelection expects the id selection of a dispatch pass and then
+// one primary-key payload load per loaded event, in order.
+func expectDispatchSelection(mock sqlmock.Sqlmock, args []driver.Value, selected []dueEvent, loaded int) {
+	ids := sqlmock.NewRows([]string{"id"})
+	for _, event := range selected {
+		ids.AddRow(event.id)
+	}
+	mock.ExpectQuery(`SELECT o.id FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).WithArgs(args...).WillReturnRows(ids)
+	for _, event := range selected[:loaded] {
+		mock.ExpectQuery(`SELECT payload, source_sequence FROM _kora_outbox WHERE id = \?`).WithArgs(event.id).
+			WillReturnRows(sqlmock.NewRows([]string{"payload", "source_sequence"}).AddRow(event.payload, event.sequence))
+	}
 }
 
 func TestInspectOpenWorkReportsOnlyOwnedUnpublishedEvents(t *testing.T) {
@@ -82,9 +103,7 @@ func TestDispatcherReleasesDBCursorAndAdmissionBeforeExternalHandler(t *testing.
 		}
 		return nil
 	})
-	mock.ExpectQuery(`SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).
-		WithArgs("external", "external", 1).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "payload", "source_sequence"}).AddRow(event.ID, string(payload), int64(17)))
+	expectDispatchSelection(mock, []driver.Value{"external", "external", 1}, []dueEvent{{event.ID, string(payload), 17}}, 1)
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM _kora_outbox_receipt`).
 		WithArgs("external", event.ID).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
@@ -112,7 +131,7 @@ func TestDispatcherCapsAggregateBufferedPayloadBytes(t *testing.T) {
 	}
 	defer database.Close()
 	events := make([]contract.EventEnvelope, 4)
-	rows := sqlmock.NewRows([]string{"id", "payload", "source_sequence"})
+	var due []dueEvent
 	for i := range events {
 		events[i] = contract.EventEnvelope{ID: fmt.Sprintf("EVT-%d", i), Type: "request.created", Version: 1, Source: "engine", Site: "tenant-a", Data: json.RawMessage(`{}`)}
 		encoded, err := json.Marshal(events[i])
@@ -120,7 +139,7 @@ func TestDispatcherCapsAggregateBufferedPayloadBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		payload := string(encoded) + strings.Repeat(" ", MaxEventPayloadBytes-len(encoded))
-		rows.AddRow(events[i].ID, payload, int64(0))
+		due = append(due, dueEvent{events[i].ID, payload, 0})
 	}
 	dispatcher := NewDispatcher(database, kdb.Resolve("mysql"))
 	var delivered atomic.Int32
@@ -128,8 +147,8 @@ func TestDispatcherCapsAggregateBufferedPayloadBytes(t *testing.T) {
 		delivered.Add(1)
 		return nil
 	})
-	mock.ExpectQuery(`SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).
-		WithArgs("external", "external", 10).WillReturnRows(rows)
+	// The fourth payload is loaded but does not fit the batch budget.
+	expectDispatchSelection(mock, []driver.Value{"external", "external", 10}, due, 4)
 	for i := 0; i < 3; i++ {
 		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM _kora_outbox_receipt`).
 			WithArgs("external", events[i].ID).
@@ -301,7 +320,7 @@ func TestDispatcherTransactionalWorkerCommitsReceiptWithEffect(t *testing.T) {
 	// First delivery reserves the receipt before running the local effect; both
 	// writes share one transaction and are committed together. Local completion
 	// leaves publication pending for the separate Publisher.
-	mock.ExpectQuery(`SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).WithArgs("notifications", "notifications", 1).WillReturnRows(sqlmock.NewRows([]string{"id", "payload", "source_sequence"}).AddRow(event.ID, string(payload), int64(17)))
+	expectDispatchSelection(mock, []driver.Value{"notifications", "notifications", 1}, []dueEvent{{event.ID, string(payload), 17}}, 1)
 	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT IGNORE INTO _kora_outbox_receipt`).WithArgs("notifications", event.ID, event.Site, int64(17), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec(`INSERT INTO local_effect`).WithArgs(event.ID).WillReturnResult(sqlmock.NewResult(1, 1))
@@ -312,7 +331,7 @@ func TestDispatcherTransactionalWorkerCommitsReceiptWithEffect(t *testing.T) {
 
 	// The committed receipt removes the event from local dispatch selection;
 	// the publication status is still owned by Publisher.
-	mock.ExpectQuery(`SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).WithArgs("notifications", "notifications", 1).WillReturnRows(sqlmock.NewRows([]string{"id", "payload", "source_sequence"}))
+	expectDispatchSelection(mock, []driver.Value{"notifications", "notifications", 1}, nil, 0)
 	if processed, err := dispatcher.Run(context.Background(), 1); err != nil || processed != 0 {
 		t.Fatalf("duplicate Run = (%d, %v)", processed, err)
 	}
@@ -345,8 +364,7 @@ func TestDispatcherDuplicateDeliveryAcrossRestart(t *testing.T) {
 	payload, _ := json.Marshal(event)
 
 	// First dispatcher instance processes the event and writes a receipt.
-	mock.ExpectQuery(`SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).
-		WithArgs("analytics", "analytics", 10).WillReturnRows(sqlmock.NewRows([]string{"id", "payload", "source_sequence"}).AddRow(event.ID, string(payload), int64(0)))
+	expectDispatchSelection(mock, []driver.Value{"analytics", "analytics", 10}, []dueEvent{{event.ID, string(payload), 0}}, 1)
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM _kora_outbox_receipt`).
 		WithArgs("analytics", event.ID).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
@@ -354,8 +372,7 @@ func TestDispatcherDuplicateDeliveryAcrossRestart(t *testing.T) {
 		WithArgs("analytics", event.ID, event.Site, nil, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	// Restarted dispatcher excludes the event by its durable receipt.
-	mock.ExpectQuery(`SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).
-		WithArgs("analytics", "analytics", 10).WillReturnRows(sqlmock.NewRows([]string{"id", "payload", "source_sequence"}))
+	expectDispatchSelection(mock, []driver.Value{"analytics", "analytics", 10}, nil, 0)
 
 	var effects int32
 	run := func() int {
@@ -403,7 +420,7 @@ func TestDispatcherFilteredTransactionalWorkerSkipsIrrelevantReceipt(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	mock.ExpectQuery(`SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o WHERE .*ORDER BY o.created_at,o.id LIMIT \?`).WithArgs("invoice.paid", "workflow-signals", "workflow-signals", 1).WillReturnRows(sqlmock.NewRows([]string{"id", "payload", "source_sequence"}))
+	expectDispatchSelection(mock, []driver.Value{"invoice.paid", "workflow-signals", "workflow-signals", 1}, nil, 0)
 	if processed, err := dispatcher.Run(context.Background(), 1); err != nil || processed != 0 {
 		t.Fatalf("Run = (%d, %v), want no event selected for irrelevant consumer", processed, err)
 	}

@@ -257,13 +257,9 @@ func RunWebhookOutboxDispatcher(ctx context.Context, dispatcher *outbox.Dispatch
 	if admission != nil {
 		dispatcher.WorkAdmission = admission
 	}
+	pass := dispatchPass{dispatcher: dispatcher}
 	sweep.Loop(ctx, sweep.New(backgroundSweep, wake), func(passCtx context.Context) bool {
-		workCtx, cancel := context.WithTimeout(passCtx, 30*time.Second)
-		processed, err := dispatcher.Run(workCtx, dispatcherBatch)
-		if err != nil && passCtx.Err() == nil && !dbaccess.IsBackgroundBusy(err) {
-			slog.Warn("webhook outbox: dispatch failed", "error", err)
-		}
-		cancel()
+		processed, err := pass.run(passCtx)
 		return err == nil && processed == dispatcherBatch
 	})
 }
@@ -274,13 +270,9 @@ func RunRequestNotificationDispatcher(ctx context.Context, dispatcher *outbox.Di
 	if ctx == nil || dispatcher == nil {
 		return
 	}
+	pass := dispatchPass{dispatcher: dispatcher}
 	sweep.Loop(ctx, sweep.New(backgroundSweep, wake), func(passCtx context.Context) bool {
-		workCtx, cancel := context.WithTimeout(passCtx, 30*time.Second)
-		processed, err := dispatcher.Run(workCtx, dispatcherBatch)
-		if err != nil && passCtx.Err() == nil && !dbaccess.IsBackgroundBusy(err) {
-			slog.Warn("request notification outbox: dispatch failed", "error_type", fmt.Sprintf("%T", err))
-		}
-		cancel()
+		processed, err := pass.run(passCtx)
 		// Planning commits delivery rows in its own transactions; wake the
 		// delivery worker only after those commits returned.
 		if processed > 0 {

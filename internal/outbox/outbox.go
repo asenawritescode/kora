@@ -1167,60 +1167,9 @@ func (d *Dispatcher) Run(ctx context.Context, limit int) (int, error) {
 		return 0, nil
 	}
 
-	releaseSelect, err := d.acquireWork(ctx)
+	batch, err := d.selectBatch(ctx, query, queryArgs, limit)
 	if err != nil {
-		return 0, fmt.Errorf("outbox: admit local dispatch selection: %w", err)
-	}
-	rows, err := d.DB.QueryContext(ctx, db.Rebind(d.Dialect, query), queryArgs...)
-	if err != nil {
-		releaseSelect()
-		return 0, fmt.Errorf("outbox: select due events: %w", err)
-	}
-	type pending struct {
-		id    string
-		event contract.EventEnvelope
-	}
-	batch := make([]pending, 0, limit)
-	var batchBytes int
-	for rows.Next() {
-		var id, payload string
-		var sourceSequence int64
-		if err := rows.Scan(&id, &payload, &sourceSequence); err != nil {
-			_ = rows.Close()
-			releaseSelect()
-			return 0, fmt.Errorf("outbox: scan event for local consumers: %w", err)
-		}
-		var event contract.EventEnvelope
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			_ = rows.Close()
-			releaseSelect()
-			return 0, fmt.Errorf("outbox: decode event %s for local consumers: %w", id, err)
-		}
-		if err := applyStoredSourceSequence(&event, sourceSequence); err != nil {
-			_ = rows.Close()
-			releaseSelect()
-			return 0, fmt.Errorf("outbox: restore source sequence for event %s: %w", id, err)
-		}
-		if len(payload) > MaxEventPayloadBytes {
-			_ = rows.Close()
-			releaseSelect()
-			return 0, fmt.Errorf("outbox: event %s exceeds the %d-byte dispatch payload limit", id, MaxEventPayloadBytes)
-		}
-		if batchBytes+len(payload) > MaxDispatchBatchBytes && len(batch) > 0 {
-			// The row remains unreceipted and will be selected on the next pass.
-			break
-		}
-		batch = append(batch, pending{id: id, event: event})
-		batchBytes += len(payload)
-		if batchBytes >= MaxDispatchBatchBytes {
-			break
-		}
-	}
-	rowsErr := rows.Err()
-	closeErr := rows.Close()
-	releaseSelect()
-	if rowsErr != nil || closeErr != nil {
-		return 0, errors.Join(rowsErr, closeErr)
+		return 0, err
 	}
 
 	processed := 0
@@ -1275,6 +1224,76 @@ func (d *Dispatcher) Run(ctx context.Context, limit int) (int, error) {
 		}
 	}
 	return processed, nil
+}
+
+// ErrDispatchSelection marks a failure to select or load the events of a
+// dispatch pass. Its message names no record contents, so callers may log it.
+var ErrDispatchSelection = errors.New("outbox: dispatch selection failed")
+
+// pendingEvent is one selected event of a dispatch pass.
+type pendingEvent struct {
+	id    string
+	event contract.EventEnvelope
+}
+
+// selectBatch selects the ids of the oldest events still due for a consumer,
+// then loads their payloads by primary key in that order until the batch
+// payload budget is spent. Every error wraps ErrDispatchSelection.
+func (d *Dispatcher) selectBatch(ctx context.Context, query string, args []any, limit int) ([]pendingEvent, error) {
+	release, err := d.acquireWork(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("outbox: admit local dispatch selection: %w", err)
+	}
+	defer release()
+	ids, err := queryIDs(ctx, d.DB, db.Rebind(d.Dialect, query), args, limit)
+	if err != nil {
+		return nil, fmt.Errorf("%w: select due events: %w", ErrDispatchSelection, err)
+	}
+	load := db.Rebind(d.Dialect, `SELECT payload, source_sequence FROM _kora_outbox WHERE id = ?`)
+	batch := make([]pendingEvent, 0, len(ids))
+	var batchBytes int
+	for _, id := range ids {
+		var payload string
+		var sourceSequence int64
+		if err := d.DB.QueryRowContext(ctx, load, id).Scan(&payload, &sourceSequence); err != nil {
+			return nil, fmt.Errorf("%w: load event %s: %w", ErrDispatchSelection, id, err)
+		}
+		if len(payload) > MaxEventPayloadBytes {
+			return nil, fmt.Errorf("%w: event %s exceeds the %d-byte dispatch payload limit", ErrDispatchSelection, id, MaxEventPayloadBytes)
+		}
+		if batchBytes+len(payload) > MaxDispatchBatchBytes && len(batch) > 0 {
+			// The row remains unreceipted and will be selected on the next pass.
+			break
+		}
+		var event contract.EventEnvelope
+		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+			return nil, fmt.Errorf("%w: decode event %s: %w", ErrDispatchSelection, id, err)
+		}
+		if err := applyStoredSourceSequence(&event, sourceSequence); err != nil {
+			return nil, fmt.Errorf("%w: restore source sequence for event %s: %w", ErrDispatchSelection, id, err)
+		}
+		batch = append(batch, pendingEvent{id: id, event: event})
+		batchBytes += len(payload)
+	}
+	return batch, nil
+}
+
+// queryIDs runs a query that selects one id column and returns at most limit ids.
+func queryIDs(ctx context.Context, database *sql.DB, query string, args []any, limit int) ([]string, error) {
+	rows, err := database.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]string, 0, limit)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // errFailureNotRecorded marks a consumer failure whose delivery-failure row
@@ -1508,7 +1527,9 @@ func (d *Dispatcher) consumerQuery(limit int) (string, []any, bool) {
 		return "", nil, false
 	}
 	args = append(args, limit)
-	query := `SELECT o.id,o.payload,o.source_sequence FROM _kora_outbox o WHERE (` + strings.Join(clauses, ` OR `) + `) ORDER BY o.created_at,o.id LIMIT ?`
+	// The selection reads ids only, in the order of idx_outbox_created_at, so
+	// the database never sorts rows that carry their payload.
+	query := `SELECT o.id FROM _kora_outbox o WHERE (` + strings.Join(clauses, ` OR `) + `) ORDER BY o.created_at,o.id LIMIT ?`
 	return query, args, true
 }
 
