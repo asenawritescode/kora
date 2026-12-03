@@ -43,8 +43,8 @@ func TestAppendAsyncHookInvocationUsesSourceTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal("begin source transaction:", err)
 	}
-	query := `INSERT INTO _kora_script_invocation (id, tenant_id, source_operation_id, sequence_no, status, payload_json, attempts, lease_owner, lease_fence, lease_until, external_effect_started, next_attempt_at, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, 0, NULL, 0, NULL, FALSE, CURRENT_TIMESTAMP(6), '', CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))`
-	mock.ExpectExec(regexp.QuoteMeta(query)).WithArgs(sqlmock.AnyArg(), "tenant-a", sqlmock.AnyArg(), uint16(1), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(1, 1))
+	query := `INSERT INTO _kora_script_invocation (id, tenant_id, source_operation_id, sequence_no, record_key, status, payload_json, attempts, lease_owner, lease_fence, lease_until, external_effect_started, next_attempt_at, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, NULL, 0, NULL, FALSE, CURRENT_TIMESTAMP(6), '', CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))`
+	mock.ExpectExec(regexp.QuoteMeta(query)).WithArgs(sqlmock.AnyArg(), "tenant-a", sqlmock.AnyArg(), uint16(1), sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(1, 1))
 	invocation := AsyncHookInvocation{
 		TenantID: "tenant-a", Site: "tenant-a", SourceOperation: contract.OperationID(contract.NewOperationID()), ConfigRevision: 9, Sequence: 1,
 		Doctype: "Invoice", Event: EventAfterSave,

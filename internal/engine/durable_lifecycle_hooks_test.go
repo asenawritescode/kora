@@ -67,7 +67,7 @@ func TestProcessOneDurableLifecycleHookCommitsFencedReceipt(t *testing.T) {
 	}
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE _kora_script_invocation SET status = 'uncertain'").WithArgs("tenant-a").WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(regexp.QuoteMeta("FROM _kora_script_invocation WHERE tenant_id = ? AND status IN ('pending', 'running') ORDER BY created_at, source_operation_id, sequence_no LIMIT ?")).
+	mock.ExpectQuery(regexp.QuoteMeta("FROM _kora_script_invocation i WHERE tenant_id = ? AND status IN ('pending', 'running') AND NOT EXISTS")).
 		WithArgs("tenant-a", uint16(script.MaxAsyncHookBatch)).WillReturnRows(sqlmock.NewRows([]string{"id", "payload_json", "attempts", "lease_fence", "due"}).AddRow("invocation-id", payload, 0, 0, 1))
 	mock.ExpectExec("UPDATE _kora_script_invocation SET status = 'running'").WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "invocation-id", "tenant-a", uint64(0)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
