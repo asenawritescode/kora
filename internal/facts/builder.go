@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/asenawritescode/kora/contract"
 	"github.com/asenawritescode/kora/internal/db"
@@ -65,7 +64,10 @@ type recordPayload struct {
 }
 
 // Consume is the outbox TransactionalWorker. A record without a business date is an error,
-// so the dispatcher quarantines the event instead of storing a row without a day.
+// so the dispatcher quarantines the event instead of storing a row without a day. A save of a
+// record deleted since has none when its date is a system column, which the payload does not
+// carry: that event is settled with no effect, because the record's delete event, written in
+// the same transaction as the delete, follows and tombstones every row the record stored.
 func (b *Builder) Consume(ctx context.Context, tx *sql.Tx, event contract.EventEnvelope) error {
 	dt, change, err := b.decode(event)
 	if err != nil {
@@ -79,7 +81,8 @@ func (b *Builder) Consume(ctx context.Context, tx *sql.Tx, event contract.EventE
 	if err != nil {
 		return fmt.Errorf("facts: load tenant clock: %w", err)
 	}
-	if change.Owner, change.Created, err = b.author(ctx, tx, dt, change); err != nil {
+	found, err := b.author(ctx, tx, dt, &change)
+	if err != nil {
 		return err
 	}
 	if change.Deleted {
@@ -90,6 +93,9 @@ func (b *Builder) Consume(ctx context.Context, tx *sql.Tx, event contract.EventE
 		return fmt.Errorf("facts: %s %s: %w", dt.Name, change.RecordID, err)
 	}
 	if head.BusinessDate == (tenanttime.Date{}) {
+		if !found {
+			return nil
+		}
 		return fmt.Errorf("facts: %s %s has no business date on axis %q", dt.Name, change.RecordID, dt.Facts.Time)
 	}
 	if err := b.writeRows(ctx, tx, dt, head, lines); err != nil {
@@ -236,22 +242,25 @@ func (b *Builder) decode(event contract.EventEnvelope) (*doctype.DocType, Change
 	}, nil
 }
 
-// author reads owner and creation from the record table in tx. A missing record (deleted, or
-// deleted after this event) falls back to the payload, which carries the full row.
-func (b *Builder) author(ctx context.Context, tx *sql.Tx, dt *doctype.DocType, change Change) (string, time.Time, error) {
+// author sets the change's owner and creation from the record table in tx and reports whether
+// the record still exists. A missing record (deleted, or deleted after this event) falls back to
+// the payload, which carries these system columns only when its writer put them there.
+func (b *Builder) author(ctx context.Context, tx *sql.Tx, dt *doctype.DocType, change *Change) (bool, error) {
 	var owner, created any
 	query := fmt.Sprintf("SELECT owner, creation FROM %s WHERE name = ?", b.Dialect.QuoteIdent(dt.RawTableName()))
 	err := tx.QueryRowContext(ctx, db.Rebind(b.Dialect, query), change.RecordID).Scan(&owner, &created)
-	if errors.Is(err, sql.ErrNoRows) {
+	found := !errors.Is(err, sql.ErrNoRows)
+	if !found {
 		src := change.Data
 		if src == nil {
 			src = change.OldData
 		}
 		owner, created = src["owner"], src["creation"]
 	} else if err != nil {
-		return "", time.Time{}, fmt.Errorf("facts: read record author: %w", err)
+		return false, fmt.Errorf("facts: read record author: %w", err)
 	}
-	return text(owner), instant(created), nil
+	change.Owner, change.Created = text(owner), instant(created)
+	return found, nil
 }
 
 // writeRow inserts row, or overwrites the stored row when its sequence is not newer.
