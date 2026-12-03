@@ -278,8 +278,9 @@ func runConfigImportForSiteContext(ctx context.Context, siteName, path string, s
 }
 
 // addImportDefinitions completes a directory import's snapshot with its workflow
-// definitions and its scripts/ folder, read with the package path's rules, and
-// returns the script bodies by hash for activation.
+// definitions, its commands/, queries/, print_formats/ and scripts/ folders and
+// its pack.yaml modules, read with the package path's rules, and returns the
+// script bodies by hash for activation.
 func addImportDefinitions(path string, snapshot *doctype.ConfigSnapshot) (map[string]string, error) {
 	workflowDefinitions, err := site.ParseWorkflowDefinitionsDirectory(path + "/workflows")
 	if err != nil {
@@ -288,6 +289,13 @@ func addImportDefinitions(path string, snapshot *doctype.ConfigSnapshot) (map[st
 	if len(workflowDefinitions) > 0 {
 		fmt.Printf("Found %d workflow definitions\n", len(workflowDefinitions))
 	}
+	snapshot.WorkflowDefinitions = workflowDefinitions
+	if opsErr := site.AddConfigDirOperations(path, snapshot); opsErr != nil {
+		return nil, opsErr
+	}
+	if n := len(snapshot.Commands) + len(snapshot.Queries) + len(snapshot.PrintFormats); n > 0 {
+		fmt.Printf("Found %d commands, %d queries, %d print formats\n", len(snapshot.Commands), len(snapshot.Queries), len(snapshot.PrintFormats))
+	}
 	scripts, bodies, err := site.ParseConfigDirScripts(path, snapshot.DocTypes)
 	if err != nil {
 		return nil, fmt.Errorf("parsing scripts: %w", err)
@@ -295,7 +303,7 @@ func addImportDefinitions(path string, snapshot *doctype.ConfigSnapshot) (map[st
 	if len(scripts) > 0 {
 		fmt.Printf("Found %d scripts\n", len(scripts))
 	}
-	snapshot.WorkflowDefinitions, snapshot.Scripts = workflowDefinitions, scripts
+	snapshot.Scripts = scripts
 	return bodies, nil
 }
 

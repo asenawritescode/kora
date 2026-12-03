@@ -211,7 +211,6 @@ internal/plugin/provider_factory.go::noopHandle.Evidence
 internal/plugin/provider_factory.go::noopHandle.Name
 internal/plugin/provider_factory.go::noopHandle.Revoke
 internal/plugin/provider_factory.go::noopHandle.Scope
-internal/query/config.go::LoadDir
 internal/recon/business.go::PublishedBusinessQueryReader
 internal/requests/service.go::uniqueResponses
 internal/scheduler/scheduler.go::ValidateSchedule
@@ -238,7 +237,6 @@ internal/site/import.go::ImportConfigFromPackForTenant
 internal/site/import.go::ImportConfigFromSnapshot
 internal/site/import.go::ImportConfigFromSnapshotForTenant
 internal/site/import.go::parsePackSnapshot
-internal/site/import_print.go::loadPrintFormats
 internal/site/onboarding.go::OnboardingCanTransition
 internal/site/onboarding.go::OnboardingCheckpointCanResume
 internal/site/onboarding.go::OnboardingIsDuplicate

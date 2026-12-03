@@ -95,30 +95,6 @@ func parsePackSnapshot(configPath string) (*doctype.ConfigSnapshot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parsing views: %w", err)
 	}
-	commandDefinitions, err := kernel.ParseCommandDir(filepath.Join(configPath, "commands"))
-	if err != nil {
-		return nil, fmt.Errorf("parsing commands: %w", err)
-	}
-	commands, err := kernel.EncodeCommandResources(commandDefinitions)
-	if err != nil {
-		return nil, fmt.Errorf("encoding commands: %w", err)
-	}
-	queryDefs, err := query.LoadDir(filepath.Join(configPath, "queries"), registryOf(doctypes))
-	if err != nil {
-		return nil, fmt.Errorf("parsing queries: %w", err)
-	}
-	queries, err := query.Encode(queryDefs)
-	if err != nil {
-		return nil, err
-	}
-	known := map[string]bool{}
-	for _, d := range queryDefs {
-		known[d.ModuleOwnerID+"/"+d.Name] = true
-	}
-	printFormats, err := loadPrintFormats(filepath.Join(configPath, "print_formats"), doctypes, known)
-	if err != nil {
-		return nil, err
-	}
 	metricsRaw, dashboardsRaw, err := LoadPackMetricsAndDashboards(configPath, doctypes)
 	if err != nil {
 		return nil, err
@@ -132,25 +108,63 @@ func parsePackSnapshot(configPath string) (*doctype.ConfigSnapshot, error) {
 		Views:               views,
 		Metrics:             metricsRaw,
 		Dashboards:          dashboardsRaw,
-		Commands:            commands,
-		PrintFormats:        printFormats,
-		Queries:             queries,
+	}
+	if err := addPackOperations(configPath, snapshot); err != nil {
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+// AddConfigDirOperations reads dir's commands/, queries/ and print_formats/ into
+// snapshot with the package path's rules, adds the modules of dir's pack.yaml,
+// and resolves each print format's operation. A directory without them adds none.
+func AddConfigDirOperations(dir string, snapshot *doctype.ConfigSnapshot) error {
+	if err := addPackOperations(dir, snapshot); err != nil {
+		return err
+	}
+	return resolvePrintOperations(snapshot)
+}
+
+// addPackOperations reads a pack directory's commands, queries and print formats
+// into snapshot and, when it has a pack.yaml, the modules it generates and their
+// ownership of snapshot's DocTypes.
+func addPackOperations(configPath string, snapshot *doctype.ConfigSnapshot) error {
+	commandDefinitions, err := kernel.ParseCommandDir(filepath.Join(configPath, "commands"))
+	if err != nil {
+		return fmt.Errorf("parsing commands: %w", err)
+	}
+	if snapshot.Commands, err = kernel.EncodeCommandResources(commandDefinitions); err != nil {
+		return fmt.Errorf("encoding commands: %w", err)
+	}
+	queryDefs, err := query.LoadDir(filepath.Join(configPath, "queries"), registryOf(snapshot.DocTypes))
+	if err != nil {
+		return fmt.Errorf("parsing queries: %w", err)
+	}
+	if snapshot.Queries, err = query.Encode(queryDefs); err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, d := range queryDefs {
+		known[d.ModuleOwnerID+"/"+d.Name] = true
+	}
+	if snapshot.PrintFormats, err = loadPrintFormats(filepath.Join(configPath, "print_formats"), snapshot.DocTypes, known); err != nil {
+		return err
 	}
 	manifest, ok, err := ParsePackFile(configPath)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !ok {
-		if len(queries) > 0 || hasOwnerTaggedCommand(commands) {
-			return nil, fmt.Errorf("pack.manifest_required: %s has queries or module-owned commands but no %s", configPath, packFileName)
+		if len(snapshot.Queries) > 0 || hasOwnerTaggedCommand(snapshot.Commands) {
+			return fmt.Errorf("pack.manifest_required: %s has queries or module-owned commands but no %s", configPath, packFileName)
 		}
-		return snapshot, nil
+		return nil
 	}
 	if snapshot.Modules, err = GeneratePackModules(manifest, snapshot); err != nil {
-		return nil, err
+		return err
 	}
 	applyPackOwnership(snapshot, snapshot.Modules)
-	return snapshot, nil
+	return nil
 }
 
 func hasOwnerTaggedCommand(commands []json.RawMessage) bool {
