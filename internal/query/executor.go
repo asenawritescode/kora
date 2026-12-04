@@ -63,20 +63,56 @@ type builder struct {
 	d      db.Dialect
 	inputs map[string]InputSpec
 	via    bool
+	alias  string // source table alias; empty when columns stay unqualified
 	req    Request
 	args   []any
 }
 
 // col renders a column reference; child sources qualify every column with
-// the child alias c, and parent.<field> with the parent alias p.
+// the child alias c, and parent.<field> with the parent alias p. A query that
+// joins user names qualifies with the source alias s.
 func (b *builder) col(name string) string {
-	if !b.via {
+	if b.alias == "" {
 		return b.d.QuoteIdent(name)
 	}
-	if pf, ok := strings.CutPrefix(name, "parent."); ok {
+	if pf, ok := strings.CutPrefix(name, "parent."); ok && b.via {
 		return b.d.QuoteIdent("p") + "." + b.d.QuoteIdent(pf)
 	}
-	return b.d.QuoteIdent("c") + "." + b.d.QuoteIdent(name)
+	return b.d.QuoteIdent(b.alias) + "." + b.d.QuoteIdent(name)
+}
+
+// newBuilder prepares a builder; the source is aliased when columns need qualifying.
+func newBuilder(d *Definition, dialect db.Dialect, req Request) *builder {
+	b := &builder{d: dialect, inputs: d.Input, req: req, via: d.Via != ""}
+	switch {
+	case b.via:
+		b.alias = "c"
+	case len(d.UserNames) > 0:
+		b.alias = "s"
+	}
+	return b
+}
+
+// userAlias is the join alias of the i-th user_names entry.
+func userAlias(i int) string { return "u" + strconv.Itoa(i) }
+
+// userJoins renders one LEFT JOIN on _kora_user per user_names entry; a missing user keeps the row.
+func (b *builder) userJoins(d *Definition) string {
+	var sb strings.Builder
+	for i, f := range d.UserNames {
+		sb.WriteString(" LEFT JOIN " + b.d.QuoteIdent("_kora_user") + " " + b.d.QuoteIdent(userAlias(i)) +
+			" ON " + b.d.QuoteIdent(userAlias(i)) + "." + b.d.QuoteIdent("name") + " = " + b.col(f))
+	}
+	return sb.String()
+}
+
+// userNameCols renders the display-name columns; an empty full_name reads as NULL.
+func (b *builder) userNameCols(d *Definition) []string {
+	cols := make([]string, len(d.UserNames))
+	for i := range d.UserNames {
+		cols[i] = "NULLIF(" + b.d.QuoteIdent(userAlias(i)) + "." + b.d.QuoteIdent("full_name") + ", '')"
+	}
+	return cols
 }
 
 // scopeCol renders the legal-entity column, which lives on the parent for child sources.
@@ -84,17 +120,20 @@ func (b *builder) scopeCol() string {
 	if b.via {
 		return b.col("parent." + b.req.ScopeField)
 	}
-	return b.d.QuoteIdent(b.req.ScopeField)
+	return b.col(b.req.ScopeField)
 }
 
 // from renders the FROM clause: the source table, or child JOIN parent for via sources.
 func (b *builder) from(d *Definition) string {
 	if d.Via == "" {
-		return b.d.QuoteIdent(sourceTable(d))
+		if b.alias == "" {
+			return b.d.QuoteIdent(sourceTable(d))
+		}
+		return b.d.QuoteIdent(sourceTable(d)) + " " + b.d.QuoteIdent(b.alias) + b.userJoins(d)
 	}
 	parent := (&doctype.DocType{Name: d.ParentDocType()}).RawTableName()
 	_, field, _ := strings.Cut(d.Via, ".")
-	return b.d.QuoteIdent(parent+"__"+field) + " " + b.d.QuoteIdent("c") + " JOIN " + b.d.QuoteIdent(parent) + " " + b.d.QuoteIdent("p") + " ON " + b.col("parent") + " = " + b.col("parent.name")
+	return b.d.QuoteIdent(parent+"__"+field) + " " + b.d.QuoteIdent("c") + " JOIN " + b.d.QuoteIdent(parent) + " " + b.d.QuoteIdent("p") + " ON " + b.col("parent") + " = " + b.col("parent.name") + b.userJoins(d)
 }
 
 func (b *builder) bind(v any) string { b.args = append(b.args, v); return "?" }
@@ -229,7 +268,7 @@ func (b *builder) keyset(sorts []Sort) (string, error) {
 // The sort list always ends with name for a stable keyset; the last
 // len(sort) selected columns are cursor values.
 func Build(d *Definition, dialect db.Dialect, req Request) (string, []any, []Sort, error) {
-	b := &builder{d: dialect, inputs: d.Input, req: req, via: d.Via != ""}
+	b := newBuilder(d, dialect, req)
 	size, err := req.pageSize(d)
 	if err != nil {
 		return "", nil, nil, err
@@ -246,6 +285,7 @@ func Build(d *Definition, dialect db.Dialect, req Request) (string, []any, []Sor
 	for _, s := range sorts {
 		cols = append(cols, b.col(s.Field))
 	}
+	cols = append(cols, b.userNameCols(d)...)
 	var where []string
 	for _, f := range d.Filters {
 		s, ok, err := b.filter(f)
@@ -257,7 +297,7 @@ func Build(d *Definition, dialect db.Dialect, req Request) (string, []any, []Sor
 		}
 	}
 	if d.OwnerField != "" && !req.FullRead {
-		where = append(where, dialect.QuoteIdent(d.OwnerField)+" = "+b.bind(req.Actor))
+		where = append(where, b.col(d.OwnerField)+" = "+b.bind(req.Actor))
 	}
 	if req.ScopeField != "" {
 		where = append(where, b.scopeCol()+" = "+b.bind(req.ScopeValue))
@@ -307,7 +347,7 @@ func Run(ctx context.Context, conn *sql.DB, dialect db.Dialect, d *Definition, r
 		return nil, fmt.Errorf("query %s: %w", d.Name, err)
 	}
 	defer rs.Close()
-	n := len(d.Fields) + len(sorts)
+	n := len(d.Fields) + len(sorts) + len(d.UserNames)
 	page := &Page{}
 	var lastCursor []any
 	for rs.Next() {
@@ -328,14 +368,23 @@ func Run(ctx context.Context, conn *sql.DB, dialect db.Dialect, d *Definition, r
 			page.Next = lastCursor
 			break
 		}
-		row := make(map[string]any, len(d.Fields))
-		for i, f := range d.Fields {
-			row[f] = vals[i]
-		}
-		page.Rows = append(page.Rows, row)
-		lastCursor = vals[len(d.Fields):]
+		page.Rows = append(page.Rows, shapeRow(d, vals, len(sorts)))
+		lastCursor = vals[len(d.Fields) : len(d.Fields)+len(sorts)]
 	}
 	return page, rs.Err()
+}
+
+// shapeRow keys one scanned row: the fields, then each <field>_name read after the sort columns.
+func shapeRow(d *Definition, vals []any, sorts int) map[string]any {
+	row := make(map[string]any, len(d.Fields)+len(d.UserNames))
+	for i, f := range d.Fields {
+		row[f] = vals[i]
+	}
+	names := vals[len(d.Fields)+sorts:]
+	for i, f := range d.UserNames {
+		row[userNameKey(f)] = names[i]
+	}
+	return row
 }
 
 // buildAggregate renders the grouped SELECT; filters, owner and scope apply before GROUP BY.
