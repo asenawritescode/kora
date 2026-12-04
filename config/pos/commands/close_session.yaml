@@ -38,10 +38,16 @@ require:
         status: Waiting
     message: A pay-out request is still waiting. Cancel it or wait for the answer.
 transaction:
+  - as: zreport
+    create:
+      record: Z Report
+      values:
+        till_session: $steps.till.name
   - update:
       record: Till Session
       name: $steps.till.name
       values:
+        z_number: $steps.zreport.name
         closing_count: $input.closing_count
         status: Closed
         closed_at: $now

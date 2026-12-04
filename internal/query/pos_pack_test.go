@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/asenawritescode/kora/internal/db"
@@ -28,7 +29,7 @@ func TestPOSPackQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"my_session": "Till Session", "closed_session": "Till Session", "last_close": "Till Session", "my_closed_session": "Till Session", "my_registers": "Register", "recent_sales": "Sale", "sale_lines": "Sale Line Balance", "sale_items": "Sale Item", "sale_payments": "Sale Payment", "my_sales": "Sale", "today_totals": "Sale", "payments_by_method": "Sale Payment", "refunds_by_method": "Sale Payment", "payments_by_account": "Sale Payment", "expected_cash": "Till Session", "held_sales": "Sale", "x_report": "Sale", "x_report_session": "Till Session", "refund_lookup": "Sale", "pay_out_requests": "Cash Movement"}
+	want := map[string]string{"my_session": "Till Session", "closed_session": "Till Session", "last_close": "Till Session", "my_closed_session": "Till Session", "my_registers": "Register", "recent_sales": "Sale", "sale_lines": "Sale Line Balance", "sale_items": "Sale Item", "sale_payments": "Sale Payment", "my_sales": "Sale", "today_totals": "Sale", "payments_by_method": "Sale Payment", "refunds_by_method": "Sale Payment", "payments_by_account": "Sale Payment", "expected_cash": "Till Session", "held_sales": "Sale", "x_report": "Sale", "x_report_session": "Till Session", "refund_lookup": "Sale", "pay_out_requests": "Cash Movement", "z_report": "Till Session", "z_report_sales": "Sale", "z_report_payouts": "Cash Movement"}
 	if len(defs) != len(want) {
 		t.Fatalf("got %d queries, want %d", len(defs), len(want))
 	}
@@ -41,7 +42,7 @@ func TestPOSPackQueries(t *testing.T) {
 
 // posNamedPeople is what the till shows as a person, not a login id (K3b): each query keeps its id
 // and publishes <field>_name beside it. recent_sales is deliberately not listed.
-var posNamedPeople = map[string]string{"my_session": "cashier", "last_close": "cashier", "my_sales": "owner", "refund_lookup": "owner", "x_report_session": "cashier"}
+var posNamedPeople = map[string]string{"my_session": "cashier", "last_close": "cashier", "my_sales": "owner", "refund_lookup": "owner", "x_report_session": "cashier", "z_report": "cashier"}
 
 func TestPOSPackQueriesPublishPeopleNames(t *testing.T) {
 	dts, err := doctype.ParseDirectory("../../config/pos/doctypes")
@@ -189,7 +190,7 @@ func TestPOSPackQueriesAcceptEmptyInput(t *testing.T) {
 				}
 				return
 			}
-			if d.Name == "expected_cash" || d.Name == "x_report" || d.Name == "x_report_session" || d.Name == "pay_out_requests" {
+			if d.Name == "expected_cash" || d.Name == "x_report" || d.Name == "x_report_session" || d.Name == "pay_out_requests" || strings.HasPrefix(d.Name, "z_report") {
 				// The breakdown is read for one till: without its name it is refused.
 				var ie *InputError
 				if _, err := Run(context.Background(), conn, db.Resolve("libsql"), d, Request{FullRead: true, Now: now, Input: map[string]any{}}); !errors.As(err, &ie) || ie.Field != "till_session" {

@@ -2,23 +2,41 @@ name: z_report_reprint
 for: {record: Till Session}
 paper: thermal_80
 queries:
+  sales: {query: pos.core/z_report_sales, input: {till_session: doc.name}}
   by_method: {query: pos.core/payments_by_method, input: {till_session: doc.name}}
   refunds: {query: pos.core/refunds_by_method, input: {till_session: doc.name}}
+  payouts: {query: pos.core/z_report_payouts, input: {till_session: doc.name}}
   by_account: {query: pos.core/payments_by_account, input: {till_session: doc.name}}
 text: |
   {{ center (upper .tenant.name) }}
   {{ center "Z REPORT" }}
+  {{- if .doc.z_number }}
+  {{ center .doc.z_number }}
+  {{- end }}
   {{ center (date .now) }}
   {{ line }}
   Till: {{ .doc.name }}
+  Register: {{ .doc.register }}
+  Cashier: {{ .doc.cashier }}
+  Opened: {{ date .doc.creation }}
+  Closed: {{ date .doc.closed_at }}
   {{ line }}
   SALES
+  {{- range .queries.sales }}
+  {{ left 24 "Sales" }}{{ right 6 (num .sale_count) }}{{ right 18 (money (or .gross 0)) }}
+  {{- end }}
   {{- range .queries.by_method }}
   {{ left 24 .method }}{{ right 6 (num .payment_count) }}{{ right 18 (money .total) }}
   {{- end }}
   REFUNDS
   {{- range .queries.refunds }}
   {{ left 24 .method }}{{ right 6 (num .payment_count) }}{{ right 18 (money .total) }}
+  {{- end }}
+  {{- if .queries.payouts }}
+  PAY-OUTS
+  {{- range .queries.payouts }}
+  {{ left 24 .reason }}{{ right 6 (num .payout_count) }}{{ right 18 (money .total) }}
+  {{- end }}
   {{- end }}
   {{- if .queries.by_account }}
   BY ACCOUNT
@@ -32,12 +50,22 @@ text: |
   {{ left 24 "Expected cash" }}{{ right 24 (money .doc.expected_cash) }}
   {{ left 24 "Counted" }}{{ right 24 (money .doc.closing_count) }}
   {{ left 24 "VARIANCE" }}{{ right 24 (money .doc.variance) }}
+  {{- if .doc.difference_reason }}
+  Reason: {{ .doc.difference_reason }}
+  {{- end }}
+  {{ left 24 "Left in drawer" }}{{ right 24 (money .doc.left_in_drawer) }}
+  {{ left 24 "Taken out" }}{{ right 24 (money .doc.taken_out) }}
   {{ line }}
 html: |
   <article class="z-report">
-    <h1>{{ .tenant.name }} &middot; Z report</h1>
+    <h1>{{ .tenant.name }} &middot; Z report{{ if .doc.z_number }} {{ .doc.z_number }}{{ end }}</h1>
     <p>Till {{ .doc.name }} &middot; {{ date .now }}</p>
+    <p>Register {{ .doc.register }} &middot; Cashier {{ .doc.cashier }}</p>
+    <p>Opened {{ date .doc.creation }} &middot; Closed {{ date .doc.closed_at }}</p>
     <h2>SALES</h2>
+    {{- range .queries.sales }}
+    <p class="sale-total">{{ num .sale_count }} sales &middot; {{ money (or .gross 0) }}</p>
+    {{- end }}
     {{- if .queries.by_method }}
     <table class="sales">
       <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
@@ -61,6 +89,17 @@ html: |
       </tbody>
     </table>
     {{- end }}
+    {{- if .queries.payouts }}
+    <h2>PAY-OUTS</h2>
+    <table class="payouts">
+      <thead><tr><th scope="col">Reason</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+      <tbody>
+      {{- range .queries.payouts }}
+      <tr><td>{{ .reason }}</td><td>{{ num .payout_count }}</td><td>{{ money .total }}</td></tr>
+      {{- end }}
+      </tbody>
+    </table>
+    {{- end }}
     {{- if .queries.by_account }}
     <h2>BY ACCOUNT</h2>
     <table class="by-account">
@@ -79,6 +118,11 @@ html: |
         <tr><th scope="row">Expected cash</th><td>{{ money .doc.expected_cash }}</td></tr>
         <tr><th scope="row">Counted cash</th><td>{{ money .doc.closing_count }}</td></tr>
         <tr class="variance"><th scope="row">Variance</th><td><strong>{{ money .doc.variance }}</strong></td></tr>
+        {{- if .doc.difference_reason }}
+        <tr><th scope="row">Reason</th><td>{{ .doc.difference_reason }}</td></tr>
+        {{- end }}
+        <tr><th scope="row">Left in drawer</th><td>{{ money .doc.left_in_drawer }}</td></tr>
+        <tr><th scope="row">Taken out</th><td>{{ money .doc.taken_out }}</td></tr>
       </tbody>
     </table>
   </article>
