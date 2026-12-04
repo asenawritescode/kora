@@ -56,7 +56,7 @@ func (h *Handler) HandleSiteSettings(c *gin.Context) {
 		internalError(c, "reading site settings", err)
 		return
 	}
-	c.JSON(http.StatusOK, Response{Data: settings})
+	writeConditionalJSON(c, Response{Data: settings})
 }
 
 // HandleSiteSettingsUpdate updates tenant-scoped settings. Settings are kept

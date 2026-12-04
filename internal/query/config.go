@@ -157,7 +157,7 @@ func (d *Definition) CatalogRef() string {
 
 const (
 	defaultLimit = 50
-	maxLimit     = 200
+	maxLimit     = 500
 )
 
 var (

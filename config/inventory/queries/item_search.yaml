@@ -22,3 +22,5 @@ filters:
 fields: [name, item_name, local_name, shelf_code, barcode, uom, price, category, image, favourite_position]
 sort: [{field: item_name, dir: asc}]
 offline_eligible: true
+# The till loads the whole list; one page of up to 500 rows replaces a dozen round trips.
+limit: 500

@@ -14,3 +14,5 @@ filters:
 fields: [name, item, location, quantity]
 sort: [{field: item, dir: asc}]
 offline_eligible: true
+# The till loads the whole list; one page of up to 500 rows replaces a dozen round trips.
+limit: 500

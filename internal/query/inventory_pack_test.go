@@ -30,6 +30,12 @@ func TestInventoryPackQueries(t *testing.T) {
 	for _, d := range defs {
 		by[d.Name] = d
 	}
+	// The till loads these lists whole: one page of up to 500 rows, not a dozen of 50.
+	for _, name := range []string{"item_search", "item_stock"} {
+		if by[name].Limit != 500 {
+			t.Errorf("%s page limit = %d, want 500", name, by[name].Limit)
+		}
+	}
 	conn, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Skip(err)

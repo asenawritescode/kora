@@ -59,7 +59,7 @@ func TestParse(t *testing.T) {
 		{"field ref unknown", strings.Replace(valid, "value: Draft", "value: $field.nope", 1), `"nope" not on`},
 		{"field ref contains", strings.Replace(valid, "op: eq, value: Draft", "op: contains, value: $field.title", 1), "not allowed"},
 		{"field ref optional", strings.Replace(valid, "value: Draft}", "value: $field.title, optional: true}", 1), "cannot be optional"},
-		{"limit too big", valid + "limit: 500\n", "limit"},
+		{"limit too big", valid + "limit: 501\n", "limit"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,6 +77,19 @@ func TestParse(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// A query declares its own page size; the default stays 50 and the bound is 500.
+func TestParseLimitBounds(t *testing.T) {
+	for _, tc := range []struct {
+		limit string
+		want  int
+	}{{"", 50}, {"limit: 1\n", 1}, {"limit: 500\n", 500}} {
+		d, err := Parse([]byte(valid+tc.limit), testReg())
+		if err != nil || d.Limit != tc.want {
+			t.Errorf("limit %q: got %+v, err %v, want %d", tc.limit, d, err, tc.want)
+		}
 	}
 }
 
