@@ -55,6 +55,35 @@ transaction:
         difference_note: $input.difference_note
         left_in_drawer: $input.left_in_drawer
         closing_counts: $input.closing_counts
+  # Each listed held sale must be Held on this till's register; a sale that is not
+  # listed stays Held. The stamp tells the Z report what the cashier chose.
+  - for_each: $input.held
+    optional: true
+    where: {action: Keep}
+    update:
+      record: Sale
+      where:
+        name: $item.sale
+        register: $steps.till.register
+        status: Held
+      values:
+        held_closed_session: $steps.till.name
+        held_close_action: Kept
+      message: Only a held sale of this till's register can be kept or voided at close
+  - for_each: $input.held
+    optional: true
+    where: {action: Void}
+    update:
+      record: Sale
+      where:
+        name: $item.sale
+        register: $steps.till.register
+        status: Held
+      values:
+        status: Void
+        held_closed_session: $steps.till.name
+        held_close_action: Voided
+      message: Only a held sale of this till's register can be kept or voided at close
   - update:
       record: Shift
       name: $input.shift

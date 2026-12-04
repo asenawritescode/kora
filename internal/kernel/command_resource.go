@@ -101,6 +101,9 @@ type CommandStep struct {
 	// ForEach repeats the step once per object in an input list; values may
 	// then reference the element as $item.field.
 	ForEach string `yaml:"for_each,omitempty" json:"for_each,omitempty"`
+	// Optional lets a for_each over an input list run no times when the payload
+	// omits that list, instead of requiring it.
+	Optional bool `yaml:"optional,omitempty" json:"optional,omitempty"`
 	// Where keeps only the for_each elements whose fields all equal these
 	// values; a value is a literal or an $input/$steps/$computed reference.
 	Where map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
@@ -216,9 +219,11 @@ type StepUpdate struct {
 	Record string `yaml:"record"        json:"record"`
 	Name   string `yaml:"name"          json:"name"` // "$input.field" reference
 	// Where finds the single target by declared fields when Name is not set.
-	Where  map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
-	Scope  string            `yaml:"business_scope" json:"business_scope,omitempty"`
-	Values map[string]string `yaml:"values"         json:"values"`
+	Where map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
+	// Message replaces the default refusal when Where matches no record.
+	Message string            `yaml:"message,omitempty" json:"message,omitempty"`
+	Scope   string            `yaml:"business_scope" json:"business_scope,omitempty"`
+	Values  map[string]string `yaml:"values"         json:"values"`
 	// Adjust changes numeric fields relative to their stored value.
 	Adjust map[string]FieldAdjust `yaml:"adjust,omitempty" json:"adjust,omitempty"`
 }
@@ -254,7 +259,7 @@ func (c *CommandResource) validateReserve(i int, r *StepReserve) error {
 
 // validateStep checks one transaction step: its kind and its fields.
 func (c *CommandResource) validateStep(i int, s CommandStep) error {
-	if err := c.validateWhen(i); err != nil {
+	if err := c.validateGates(i); err != nil {
 		return err
 	}
 	if s.kindCount() > 1 {

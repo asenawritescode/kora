@@ -558,3 +558,21 @@
 - doctype: module.pos.core.query.z_report_payouts
   role: Manager
   read: true
+- doctype: Held Close Line
+  role: Owner
+  read: true
+  write: false
+  create: false
+  delete: false
+- doctype: Held Close Line
+  role: Manager
+  read: true
+  write: false
+  create: false
+  delete: false
+- doctype: Held Close Line
+  role: Cashier
+  read: true
+  write: false
+  create: false
+  delete: false
