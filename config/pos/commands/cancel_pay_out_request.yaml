@@ -8,6 +8,7 @@ capability: pos.drawer
 operation: cancel_pay_out_request
 presentation:
   title: Cancel pay-out request
+  meaning: cash.out.request.cancel
 permission: write
 input:
   record: Cash Movement

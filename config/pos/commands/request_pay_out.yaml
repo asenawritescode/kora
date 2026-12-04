@@ -9,6 +9,7 @@ capability: pos.drawer
 operation: request_pay_out
 presentation:
   title: Ask for a pay-out
+  meaning: cash.out.request
 permission: create
 input:
   record: Cash Movement

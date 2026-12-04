@@ -10,6 +10,7 @@ capability: pos.drawer
 operation: approve_pay_out
 presentation:
   title: Approve pay-out
+  meaning: cash.out.request.approve
 permission: write
 input:
   record: Cash Movement

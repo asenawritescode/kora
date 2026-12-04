@@ -6,6 +6,7 @@ capability: pos.drawer
 operation: record_pay_in
 presentation:
   title: Pay in
+  meaning: cash.in
 permission: create
 input:
   record: Cash Movement

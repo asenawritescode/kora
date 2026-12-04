@@ -9,6 +9,7 @@ capability: pos.drawer
 operation: decline_pay_out
 presentation:
   title: Decline pay-out
+  meaning: cash.out.request.decline
 permission: write
 input:
   record: Cash Movement
