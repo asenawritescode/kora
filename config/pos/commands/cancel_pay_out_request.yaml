@@ -1,0 +1,39 @@
+# The cashier withdraws a pay-out request that is still waiting. No cash moved,
+# so nothing else changes.
+name: cancel_pay_out_request
+namespace: pos
+version: 1
+module_owner_id: pos.core
+capability: pos.drawer
+operation: cancel_pay_out_request
+presentation:
+  title: Cancel pay-out request
+permission: write
+input:
+  record: Cash Movement
+  extra:
+    movement: {type: string, required: true}
+require:
+  - lock:
+      record: Cash Movement
+      name: $input.movement
+  - exists:
+      record: Cash Movement
+      where:
+        name: $input.movement
+        status: Waiting
+    message: Only a waiting request can be cancelled
+  - exists:
+      record: Cash Movement
+      where:
+        name: $input.movement
+        cashier: $actor
+    message: This request belongs to another cashier
+transaction:
+  - update:
+      record: Cash Movement
+      name: $input.movement
+      values:
+        status: Cancelled
+output:
+  reference: $input.movement
