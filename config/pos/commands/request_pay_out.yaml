@@ -27,6 +27,7 @@ require:
         name: $input.till_session
         status: Open
         cashier: $actor
+    as: till
     message: Till is not open for you
 transaction:
   - as: movement
@@ -34,6 +35,7 @@ transaction:
       record: Cash Movement
       values:
         till_session: $input.till_session
+        register: $steps.till.register
         direction: "Out"
         amount: $input.amount
         reason: $input.reason

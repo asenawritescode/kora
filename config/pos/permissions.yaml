@@ -518,3 +518,21 @@
   write: false
   create: false
   delete: false
+- doctype: module.pos.core.operation.approve_pay_out
+  role: Owner
+  write: true
+- doctype: module.pos.core.operation.approve_pay_out
+  role: Manager
+  write: true
+- doctype: module.pos.core.operation.decline_pay_out
+  role: Owner
+  write: true
+- doctype: module.pos.core.operation.decline_pay_out
+  role: Manager
+  write: true
+- doctype: module.pos.core.query.waiting_pay_outs
+  role: Owner
+  read: true
+- doctype: module.pos.core.query.waiting_pay_outs
+  role: Manager
+  read: true

@@ -13,6 +13,12 @@ fields:
     reqd: true
     search_index: true
     in_list_view: true
+  # The till's register, set on a pay-out request so the owner's list names it.
+  - fieldname: register
+    fieldtype: Link
+    options: Register
+    label: Register
+    read_only: true
   - fieldname: direction
     fieldtype: Select
     label: Direction

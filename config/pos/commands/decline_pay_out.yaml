@@ -1,0 +1,37 @@
+# The owner or a manager declines a waiting pay-out request. No cash moves. The
+# optional note is stored as the decision note for the cashier to read. Owner
+# and Manager only (operation permissions).
+name: decline_pay_out
+namespace: pos
+version: 1
+module_owner_id: pos.core
+capability: pos.drawer
+operation: decline_pay_out
+presentation:
+  title: Decline pay-out
+permission: write
+input:
+  record: Cash Movement
+  extra:
+    movement: {type: string, required: true}
+require:
+  - lock:
+      record: Cash Movement
+      name: $input.movement
+  - exists:
+      record: Cash Movement
+      where:
+        name: $input.movement
+        status: Waiting
+    message: Only a waiting pay-out request can be declined
+transaction:
+  - update:
+      record: Cash Movement
+      name: $input.movement
+      values:
+        status: Declined
+        decided_by: $actor
+        decided_at: $now
+        decision_note: $input.note
+output:
+  reference: $input.movement
