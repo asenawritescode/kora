@@ -9,6 +9,9 @@ capability: pos.drawer
 operation: record_cash_movement
 presentation:
   title: Cash in or out
+  meaning: cash.move
+  value_meanings:
+    direction: {In: in, Out: out}
 permission: create
 input:
   record: Cash Movement

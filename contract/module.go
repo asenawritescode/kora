@@ -579,6 +579,12 @@ type SurfacePresentation struct {
 	// Layout is "", "form" or "line_entry". Clients ignore unknown values as form.
 	Layout    string           `json:"layout,omitempty"`
 	LineEntry *LineEntryLayout `json:"line_entry,omitempty"`
+	// Meaning is a pack-chosen token for what a command or query does, so
+	// clients pick same-shaped items by meaning, not by name. Opaque to the Engine.
+	Meaning string `json:"meaning,omitempty"`
+	// ValueMeanings maps an enum input (or "list.field" of a list input's
+	// entries) to {input value: token}. Commands only.
+	ValueMeanings map[string]map[string]string `json:"value_meanings,omitempty"`
 }
 
 // LineEntryLayout hints that an operation renders as search, add, adjust, submit.
@@ -700,7 +706,7 @@ func validateSurfacePresentation(p SurfacePresentation) error {
 			return fmt.Errorf("%s exceeds its presentation bound", value.name)
 		}
 	}
-	return nil
+	return p.validateMeanings()
 }
 
 func (c ApplicationCatalog) Validate() error {
@@ -815,7 +821,7 @@ func (c ApplicationCatalog) Validate() error {
 			return fmt.Errorf("application catalog blocker exceeds its bounds")
 		}
 	}
-	return nil
+	return c.validateMeanings()
 }
 
 // QueryReplayPage is one bounded page of owner-published changes after a
@@ -2585,7 +2591,7 @@ func (m ModuleDescriptor) Validate(registeredSchema func(SchemaRef) bool) error 
 			return err
 		}
 	}
-	return nil
+	return m.ValidateMeanings()
 }
 
 func validScopeField(field string) bool {

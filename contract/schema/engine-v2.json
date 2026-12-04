@@ -5903,8 +5903,20 @@
         "list": {
           "type": "string"
         },
+        "meaning": {
+          "type": "string"
+        },
         "title": {
           "type": "string"
+        },
+        "value_meanings": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -12129,8 +12141,20 @@
         "list": {
           "type": "string"
         },
+        "meaning": {
+          "type": "string"
+        },
         "title": {
           "type": "string"
+        },
+        "value_meanings": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
         }
       },
       "type": "object"

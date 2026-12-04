@@ -66,7 +66,7 @@ func GeneratePackModules(manifest contract.PackManifest, snapshot *doctype.Confi
 			}
 			pq := contract.PublishedQuery{OwnerModuleID: owner, Name: def.Operation, Capability: contract.CapabilityName(def.Capability), Operation: def.Operation,
 				InputSchema: in, OutputSchema: out, ScopePolicy: scope, AllowedFields: fields, OwnerField: def.OwnerField, PageLimit: uint16(limit),
-				Presentation: contract.SurfacePresentation{Title: def.Presentation["title"], Description: def.Presentation["description"], Icon: def.Presentation["icon"], Form: def.Presentation["form"], List: def.Presentation["list"]}}
+				Presentation: contract.SurfacePresentation{Title: def.Presentation["title"], Description: def.Presentation["description"], Icon: def.Presentation["icon"], Form: def.Presentation["form"], List: def.Presentation["list"], Meaning: def.Presentation["meaning"]}}
 			for _, f := range fields {
 				if f == "name" && def.OfflineEligible {
 					pq.OfflineEligible, pq.OfflineFactKey = true, "name"

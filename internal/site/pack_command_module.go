@@ -20,7 +20,8 @@ var (
 
 // addPackCommands publishes every owner-tagged command of the snapshot as an
 // operation of core and requires its capability from app. It fills the
-// command's schema refs in snapshot.Commands.
+// command's schema refs in snapshot.Commands, then checks the presentation
+// meanings of core's queries and operations.
 func addPackCommands(core, app *contract.ModuleDescriptor, snapshot *doctype.ConfigSnapshot) error {
 	queryCaps := map[contract.CapabilityName]bool{}
 	for _, o := range core.Provides {
@@ -80,7 +81,7 @@ func addPackCommands(core, app *contract.ModuleDescriptor, snapshot *doctype.Con
 		core.Provides = append(core.Provides, *offers[n])
 		app.Requires = append(app.Requires, contract.CapabilityRequirement{Name: n, Contract: offers[n].Contract, Required: true})
 	}
-	return nil
+	return core.ValidateMeanings()
 }
 
 func fieldSchema(f doctype.Field, records map[string]*doctype.DocType) map[string]any {

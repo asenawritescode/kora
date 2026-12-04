@@ -16,3 +16,5 @@ aggregates:
   - {name: payment_count, fn: count}
   - {name: total, fn: sum, field: amount}
 limit: 20
+presentation:
+  meaning: payments.by_method

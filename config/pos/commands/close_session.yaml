@@ -6,6 +6,8 @@ capability: pos.drawer
 operation: close_session
 presentation:
   title: Close till and shift
+  value_meanings:
+    held.action: {Keep: keep, Void: void}
 permission: write
 input:
   record: Till Session
