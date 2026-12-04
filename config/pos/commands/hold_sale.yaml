@@ -1,5 +1,6 @@
 # Holds the open sale under the number the till reserved for its session. A held
-# sale takes no stock and no cash. At most 20 may be held per till session.
+# sale takes no stock and no cash, and belongs to the register: it stays held
+# when the session closes. At most 20 may be held per register.
 name: hold_sale
 namespace: pos
 version: 1
@@ -16,20 +17,21 @@ input:
     sale_number: {type: string, required: true}
 require:
   - lock:
-      record: Till Session
-      name: $input.till_session
+      record: Register
+      name: $input.register
   - count:
       record: Sale
       where:
-        till_session: $input.till_session
+        register: $input.register
         status: Held
       limit: 20
       except: $input.sale_number
-    message: 20 held sales is the most for one till. Recall or delete one first.
+    message: 20 held sales is the most for one register. Recall or delete one first.
   - exists:
       record: Till Session
       where:
         name: $input.till_session
+        register: $input.register
         status: Open
     message: Till is not open
   - exists:
