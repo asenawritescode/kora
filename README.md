@@ -216,7 +216,8 @@ Ten admin views — all config-driven, all mobile-responsive:
 
 | Document | What it covers |
 |---|---|
-| [CLAUDE.md](CLAUDE.md) | Full architecture guide, build & run commands, package map |
+| [CLAUDE.md](CLAUDE.md) | Agent rules, build & run, code quality |
+| [docs/architecture/engine-overview.md](docs/architecture/engine-overview.md) | Architecture guide and package map |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow, project structure, PR guidelines |
 | [skills/create-config.md](skills/create-config.md) | YAML config reference — doctypes, fields, permissions, roles; Engine v2 workflow JSON and Automations UI |
 
