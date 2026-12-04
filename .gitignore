@@ -33,6 +33,8 @@ docs/*
 docs/architecture/*
 !docs/architecture/README.md
 !docs/architecture/target-state-spec.md
+!docs/architecture/engine-overview.md
+!docs/architecture/release-workflow.md
 !docs/architecture/documentation-changes.md
 !docs/architecture/implementation-status.md
 !docs/architecture/implementation-evidence-archive.md
