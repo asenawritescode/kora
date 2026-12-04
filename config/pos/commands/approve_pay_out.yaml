@@ -1,0 +1,56 @@
+# The owner or a manager approves a waiting pay-out request. The cash leaves the
+# drawer now: expected_cash drops and the pay-out counters rise by the amount
+# stored on the movement, never by an amount sent with the call. Owner and
+# Manager only (operation permissions). Needs a connection, so it is not offline-eligible.
+name: approve_pay_out
+namespace: pos
+version: 1
+module_owner_id: pos.core
+capability: pos.drawer
+operation: approve_pay_out
+presentation:
+  title: Approve pay-out
+permission: write
+input:
+  record: Cash Movement
+  extra:
+    movement: {type: string, required: true}
+require:
+  - lock:
+      record: Cash Movement
+      name: $input.movement
+  - exists:
+      record: Cash Movement
+      where:
+        name: $input.movement
+        status: Waiting
+        direction: "Out"
+    as: request
+    message: Only a waiting pay-out request can be approved
+  - lock:
+      record: Till Session
+      name: $steps.request.till_session
+  - exists:
+      record: Till Session
+      where:
+        name: $steps.request.till_session
+        status: Open
+    message: The till is closed
+transaction:
+  - update:
+      record: Cash Movement
+      name: $input.movement
+      values:
+        status: Approved
+        decided_by: $actor
+        decided_at: $now
+  # The floor refuses the approval when the drawer holds less than the amount.
+  - update:
+      record: Till Session
+      name: $steps.request.till_session
+      adjust:
+        expected_cash: { decrease: $steps.request.amount, min: "0" }
+        payout_count: { increase: "1" }
+        payout_total: { increase: $steps.request.amount }
+output:
+  reference: $input.movement

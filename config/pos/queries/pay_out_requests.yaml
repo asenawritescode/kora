@@ -16,3 +16,4 @@ filters:
 fields: [name, amount, reason, note, cashier, status, decided_by, decided_at, decision_note, creation]
 sort: [{field: creation, dir: desc}]
 limit: 50
+user_names: [decided_by]

@@ -166,10 +166,10 @@ func TestPOSPackPublishesCatalogAcrossDialects(t *testing.T) {
 			owner := get("Owner")
 			ownerOps, ownerQueries := refs(owner)
 			t.Logf("owner operations=%v queries=%v", ownerOps, ownerQueries)
-			if len(ownerOps) != 15 {
-				t.Errorf("owner operations = %d, want 15: %v", len(ownerOps), ownerOps)
+			if len(ownerOps) != 17 {
+				t.Errorf("owner operations = %d, want 17: %v", len(ownerOps), ownerOps)
 			}
-			for _, name := range []string{"receive_stock", "adjust_stock", "open_session", "close_session", "record_sale", "return_sale", "void_sale", "hold_sale", "delete_held_sale", "record_cash_movement", "record_pay_in", "record_pay_out", "request_pay_out", "cancel_pay_out_request"} {
+			for _, name := range []string{"receive_stock", "adjust_stock", "open_session", "close_session", "record_sale", "return_sale", "void_sale", "hold_sale", "delete_held_sale", "record_cash_movement", "record_pay_in", "record_pay_out", "request_pay_out", "cancel_pay_out_request", "approve_pay_out", "decline_pay_out"} {
 				found := false
 				for _, ref := range ownerOps {
 					found = found || strings.HasSuffix(ref, "~"+name)
@@ -178,11 +178,11 @@ func TestPOSPackPublishesCatalogAcrossDialects(t *testing.T) {
 					t.Errorf("owner catalog lacks operation %s", name)
 				}
 			}
-			// 24 published queries (z_report, z_report_sales and z_report_payouts add three; favourite_items #570 and expected_cash add two the Owner reads; x_report and x_report_session add two more; pay_out_requests one); the Owner reads all but my_closed_session and
+			// 25 published queries (z_report, z_report_sales and z_report_payouts add three; favourite_items #570 and expected_cash add two the Owner reads; x_report and x_report_session add two more; pay_out_requests and waiting_pay_outs two more); the Owner reads all but my_closed_session and
 			// my_sales, the Cashier's own-till and own-sales variants of
 			// closed_session (#384) and recent_sales (#91).
-			if len(ownerQueries) != 24 {
-				t.Errorf("owner queries = %d, want 24: %v", len(ownerQueries), ownerQueries)
+			if len(ownerQueries) != 25 {
+				t.Errorf("owner queries = %d, want 25: %v", len(ownerQueries), ownerQueries)
 			}
 			for _, name := range []string{"sale_items", "sale_payments", "recent_sales"} {
 				if !slices.Contains(ownerQueries, "pos.core/"+name) {
@@ -245,6 +245,12 @@ func TestPOSPackPublishesCatalogAcrossDialects(t *testing.T) {
 			cashierOps, cashierQueries := refs(cashier)
 			t.Logf("cashier operations=%v queries=%v", cashierOps, cashierQueries)
 			checkSchemas("Cashier", cashier)
+			// Only the Owner and Manager answer pay-out requests: the Cashier sees neither command nor list.
+			for _, ref := range append(append([]string{}, cashierOps...), cashierQueries...) {
+				if strings.HasSuffix(ref, "~approve_pay_out") || strings.HasSuffix(ref, "~decline_pay_out") || strings.HasSuffix(ref, "/waiting_pay_outs") {
+					t.Errorf("cashier sees %s", ref)
+				}
+			}
 			if len(cashierOps) == 0 || len(cashierOps) > len(ownerOps) || len(cashierQueries) > len(ownerQueries) {
 				t.Errorf("cashier catalog not a non-empty subset: ops=%v queries=%v", cashierOps, cashierQueries)
 			}

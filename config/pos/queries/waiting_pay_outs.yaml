@@ -1,0 +1,15 @@
+# Every pay-out request still waiting for an answer, across all tills, oldest
+# first. For the owner and managers, who approve or decline them.
+name: waiting_pay_outs
+module_owner_id: pos.core
+capability: pos.till
+operation: waiting_pay_outs
+source: Cash Movement
+permission: read
+scope: tenant
+filters:
+  - {field: status, op: eq, value: Waiting}
+fields: [name, till_session, register, cashier, amount, reason, note, creation]
+sort: [{field: creation, dir: asc}]
+limit: 50
+user_names: [cashier]
