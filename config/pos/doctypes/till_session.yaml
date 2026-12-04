@@ -47,6 +47,11 @@ fields:
     options: Till Count Line
     label: Closing Count Lines
     description: Notes and coins counted out of the till at close. Optional.
+  - fieldname: held
+    fieldtype: Table
+    options: Held Close Line
+    label: Held Sales at Close
+    description: What the cashier chose for each held sale at close, keep or void. A held sale not listed is kept.
   - fieldname: expected_cash
     fieldtype: Currency
     label: Expected Cash

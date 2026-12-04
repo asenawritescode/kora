@@ -137,21 +137,9 @@ func expandStep(i int, step CommandStep, env refEnv, rows map[string][]map[strin
 	if step.ForEach == "" {
 		return []stepInstance{{index: i, step: step}}, nil
 	}
-	var list []any
-	if key, ok := guardRowsKey(step.ForEach); ok {
-		for _, row := range rows[key] {
-			list = append(list, row)
-		}
-	} else {
-		value, valErr := resolveEnvRef(step.ForEach, refEnv{input: env.input})
-		if valErr != nil {
-			return nil, fmt.Errorf("step %d: %w", i, valErr)
-		}
-		items, isList := value.([]any)
-		if !isList {
-			return nil, fmt.Errorf("step %d: for_each %q must resolve to a list", i, step.ForEach)
-		}
-		list = items
+	list, err := forEachList(i, step, env, rows)
+	if err != nil {
+		return nil, err
 	}
 	want, err := resolveWhere(step.Where, env)
 	if err != nil {
@@ -168,6 +156,31 @@ func expandStep(i int, step CommandStep, env refEnv, rows map[string][]map[strin
 		}
 	}
 	return out, nil
+}
+
+// forEachList returns the elements a for_each step repeats over: the stored rows
+// of a guard's table field, or the input list. An optional step over an input
+// list the payload omits has none.
+func forEachList(i int, step CommandStep, env refEnv, rows map[string][]map[string]any) ([]any, error) {
+	if key, ok := guardRowsKey(step.ForEach); ok {
+		list := make([]any, 0, len(rows[key]))
+		for _, row := range rows[key] {
+			list = append(list, row)
+		}
+		return list, nil
+	}
+	value, err := resolveEnvRef(step.ForEach, refEnv{input: env.input})
+	if step.Optional && errors.Is(err, errRefAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("step %d: %w", i, err)
+	}
+	items, isList := value.([]any)
+	if !isList {
+		return nil, fmt.Errorf("step %d: for_each %q must resolve to a list", i, step.ForEach)
+	}
+	return items, nil
 }
 
 func resolveWhere(where map[string]string, env refEnv) (map[string]any, error) {

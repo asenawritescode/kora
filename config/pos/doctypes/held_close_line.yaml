@@ -1,0 +1,22 @@
+name: Held Close Line
+module_owner_id: pos.core
+module_ownership_mode: commands_only
+module_access: published
+module: POS
+is_child_table: true
+title_field: sale
+fields:
+  - fieldname: sale
+    fieldtype: Link
+    options: Sale
+    label: Held Sale
+    reqd: true
+    in_list_view: true
+  - fieldname: action
+    fieldtype: Select
+    label: Action
+    options: |
+      Keep
+      Void
+    reqd: true
+    in_list_view: true

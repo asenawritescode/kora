@@ -98,10 +98,16 @@ func TestPOSCloseSessionCommandParse(t *testing.T) {
 	if def.Input.Record != "Till Session" || def.Permission != "write" {
 		t.Fatalf("close_session input/permission = %q/%q, want Till Session/write", def.Input.Record, def.Permission)
 	}
-	if len(def.Steps) != 2 || def.Steps[0].Update == nil || def.Steps[1].Update == nil {
+	// Steps: the till, the held sales kept, the held sales voided, the shift.
+	if len(def.Steps) != 4 || def.Steps[0].Update == nil || def.Steps[3].Update == nil {
 		t.Fatalf("steps = %#v", def.Steps)
 	}
-	till, shift := def.Steps[0].Update, def.Steps[1].Update
+	for i, action := range map[int]string{1: "Keep", 2: "Void"} {
+		if step := def.Steps[i]; step.ForEach != "$input.held" || !step.Optional || step.Where["action"] != action || step.Update == nil || step.Update.Message == "" {
+			t.Fatalf("held step %d = %#v", i, step)
+		}
+	}
+	till, shift := def.Steps[0].Update, def.Steps[3].Update
 	if till.Record != "Till Session" || till.Values["closing_count"] != "$input.closing_count" || till.Values["status"] != "Closed" || till.Values["closed_at"] != "$now" {
 		t.Fatalf("till update = %#v", till)
 	}

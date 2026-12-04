@@ -82,6 +82,20 @@ fields:
   - fieldname: held_by
     fieldtype: Data
     label: Held By
+  - fieldname: held_closed_session
+    fieldtype: Link
+    options: Till Session
+    label: Held Closed Session
+    read_only: true
+    description: The till session that was closed while this sale was held and that settled it. Set by close_session.
+  - fieldname: held_close_action
+    fieldtype: Select
+    label: Held Close Action
+    read_only: true
+    options: |
+      Kept
+      Voided
+    description: What the cashier chose for this held sale at close. Set by close_session.
 doc_constraints:
   # Returns over the limit need owner approval; the approval flow is not built yet.
   # Same limit and message as pay-outs (cash_movement.yaml). The refund total is the
