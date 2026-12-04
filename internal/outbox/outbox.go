@@ -900,28 +900,57 @@ func InspectOpenWork(ctx context.Context, database *sql.DB, dialect db.QueryDial
 	if limit == 0 || limit > 20 {
 		limit = 20
 	}
-	rows, err := database.QueryContext(ctx, db.Rebind(dialect, `SELECT id,payload FROM _kora_outbox WHERE site=? AND status IN ('pending','publishing','failed','blocked') ORDER BY created_at,id LIMIT 257`), string(tenant))
+	// Ids are selected first and payloads loaded by key, so neither query sorts
+	// rows that carry their payload.
+	scan := moduleEventScan{database: database, dialect: dialect, module: module, limit: limit}
+	count, examples, err := scan.count(ctx, `SELECT id FROM _kora_outbox WHERE site=? AND status IN ('pending','publishing','failed','blocked') ORDER BY created_at,id LIMIT 257`, string(tenant))
 	if err != nil {
 		return nil, fmt.Errorf("inspect pending outbox events: %w", err)
 	}
+	blockers := make([]contract.ModuleBlocker, 0, 2)
+	if count > 0 {
+		blockers = append(blockers, contract.ModuleBlocker{Code: "event_delivery_open", Count: boundedBlockerCount(count), Examples: examples})
+	}
+	failureCount, failureExamples, err := scan.count(ctx, `SELECT f.event_id FROM _kora_outbox_delivery_failure f JOIN _kora_outbox o ON o.id=f.event_id AND o.site=f.site WHERE f.site=? AND f.quarantined=? ORDER BY f.updated_at,f.event_id LIMIT 257`, string(tenant), true)
+	if err != nil {
+		return nil, fmt.Errorf("inspect quarantined outbox deliveries: %w", err)
+	}
+	if failureCount > 0 {
+		blockers = append(blockers, contract.ModuleBlocker{Code: "event_delivery_quarantined", Count: boundedBlockerCount(failureCount), Examples: failureExamples})
+	}
+	return blockers, nil
+}
+
+// moduleEventScan counts one module's events among outbox event ids.
+type moduleEventScan struct {
+	database *sql.DB
+	dialect  db.QueryDialect
+	module   contract.ModuleID
+	limit    uint16
+}
+
+// count counts the module's events among at most 256 ids the query selects
+// and returns up to limit of them as examples, in query order.
+func (m moduleEventScan) count(ctx context.Context, query string, args ...any) (uint64, []string, error) {
+	database, dialect, module, limit := m.database, m.dialect, m.module, m.limit
+	ids, err := queryIDs(ctx, database, db.Rebind(dialect, query), args, 257)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(ids) > 256 {
+		return 0, nil, fmt.Errorf("outbox inspection exceeds bounded limit")
+	}
 	var count uint64
 	examples := make([]string, 0, limit)
-	seen := 0
-	for rows.Next() {
-		seen++
-		if seen > 256 {
-			_ = rows.Close()
-			return nil, fmt.Errorf("outbox inspection exceeds bounded limit")
-		}
-		var id, payload string
-		if err := rows.Scan(&id, &payload); err != nil {
-			_ = rows.Close()
-			return nil, err
+	load := db.Rebind(dialect, `SELECT payload FROM _kora_outbox WHERE id = ?`)
+	for _, id := range ids {
+		var payload string
+		if err := database.QueryRowContext(ctx, load, id).Scan(&payload); err != nil {
+			return 0, nil, fmt.Errorf("load outbox event %s: %w", id, err)
 		}
 		var event contract.EventEnvelope
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("decode pending outbox event: %w", err)
+			return 0, nil, fmt.Errorf("decode outbox event %s: %w", id, err)
 		}
 		if event.Source != string(module) {
 			continue
@@ -931,59 +960,7 @@ func InspectOpenWork(ctx context.Context, database *sql.DB, dialect db.QueryDial
 			examples = append(examples, id)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	blockers := make([]contract.ModuleBlocker, 0, 2)
-	if count > 0 {
-		blockers = append(blockers, contract.ModuleBlocker{Code: "event_delivery_open", Count: boundedBlockerCount(count), Examples: examples})
-	}
-	failures, err := database.QueryContext(ctx, db.Rebind(dialect, `SELECT f.event_id,o.payload FROM _kora_outbox_delivery_failure f JOIN _kora_outbox o ON o.id=f.event_id AND o.site=f.site WHERE f.site=? AND f.quarantined=? ORDER BY f.updated_at,f.event_id LIMIT 257`), string(tenant), true)
-	if err != nil {
-		return nil, fmt.Errorf("inspect quarantined outbox deliveries: %w", err)
-	}
-	var failureCount uint64
-	failureExamples := make([]string, 0, limit)
-	seen = 0
-	for failures.Next() {
-		seen++
-		if seen > 256 {
-			_ = failures.Close()
-			return nil, fmt.Errorf("outbox delivery inspection exceeds bounded limit")
-		}
-		var id, payload string
-		if err := failures.Scan(&id, &payload); err != nil {
-			_ = failures.Close()
-			return nil, err
-		}
-		var event contract.EventEnvelope
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			_ = failures.Close()
-			return nil, fmt.Errorf("decode quarantined outbox event: %w", err)
-		}
-		if event.Source != string(module) {
-			continue
-		}
-		failureCount++
-		if len(failureExamples) < int(limit) {
-			failureExamples = append(failureExamples, id)
-		}
-	}
-	if err := failures.Err(); err != nil {
-		_ = failures.Close()
-		return nil, err
-	}
-	if err := failures.Close(); err != nil {
-		return nil, err
-	}
-	if failureCount > 0 {
-		blockers = append(blockers, contract.ModuleBlocker{Code: "event_delivery_quarantined", Count: boundedBlockerCount(failureCount), Examples: failureExamples})
-	}
-	return blockers, nil
+	return count, examples, nil
 }
 
 func boundedBlockerCount(count uint64) uint32 {
