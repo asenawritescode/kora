@@ -100,7 +100,8 @@ type Aggregate struct {
 	Field string `yaml:"field" json:"field,omitempty"`
 }
 
-// Definition is a query shipped in queries/*.yaml.
+// Definition is a query shipped in queries/*.yaml. UserNames lists User fields (or owner /
+// modified_by) whose person's display name the query returns beside the unchanged id, as <field>_name.
 type Definition struct {
 	Name            string               `yaml:"name" json:"name,omitempty"`
 	ModuleOwnerID   string               `yaml:"module_owner_id" json:"module_owner_id,omitempty"`
@@ -118,6 +119,7 @@ type Definition struct {
 	Aggregates      []Aggregate          `yaml:"aggregates" json:"aggregates,omitempty"`
 	Sort            []Sort               `yaml:"sort" json:"sort,omitempty"`
 	Limit           int                  `yaml:"limit" json:"limit,omitempty"`
+	UserNames       []string             `yaml:"user_names" json:"user_names,omitempty"`
 	OfflineEligible bool                 `yaml:"offline_eligible" json:"offline_eligible,omitempty"`
 	Presentation    map[string]string    `yaml:"presentation" json:"presentation,omitempty"`
 }
@@ -128,10 +130,18 @@ func (d *Definition) ParentDocType() string {
 	return parent
 }
 
-// OutputFields lists the row keys a run returns: fields, or group_by then aggregate names.
+// OutputFields lists the row keys a run returns: fields then one <field>_name per user_names
+// entry, or group_by then aggregate names.
 func (d *Definition) OutputFields() []string {
 	if len(d.Fields) > 0 {
-		return d.Fields
+		if len(d.UserNames) == 0 {
+			return d.Fields
+		}
+		out := append([]string(nil), d.Fields...)
+		for _, f := range d.UserNames {
+			out = append(out, userNameKey(f))
+		}
+		return out
 	}
 	out := append([]string(nil), d.GroupBy...)
 	for _, a := range d.Aggregates {
@@ -245,6 +255,42 @@ func (d *Definition) validate(reg *doctype.Registry) error {
 	return d.validateRest(dt, check)
 }
 
+// userNameKey is the output key that carries the display name of the person in field.
+func userNameKey(field string) string { return field + "_name" }
+
+// validateUserNames checks the user_names list: each entry is a selected User field or the
+// owner / modified_by column, its name key is free, and the query is not an aggregate.
+func (d *Definition) validateUserNames(dt *doctype.DocType) error {
+	if len(d.UserNames) == 0 {
+		return nil
+	}
+	if len(d.Aggregates) > 0 || len(d.GroupBy) > 0 {
+		return fmt.Errorf("user_names cannot be combined with group_by or aggregates")
+	}
+	taken := map[string]bool{}
+	for _, f := range d.Fields {
+		taken[f] = true
+	}
+	for _, f := range d.UserNames {
+		if !contains(d.Fields, f) {
+			return fmt.Errorf("user_names: %q is not in fields", f)
+		}
+		if fld := dt.GetField(f); f != "owner" && f != "modified_by" && (fld == nil || !isUserLink(fld)) {
+			return fmt.Errorf("user_names: %q is not a User field, owner or modified_by", f)
+		}
+		if key := userNameKey(f); taken[key] {
+			return fmt.Errorf("user_names: output %q collides with another field", key)
+		}
+		taken[userNameKey(f)] = true
+	}
+	return nil
+}
+
+// isUserLink reports whether f holds a login id: a User field or a Link to the User record type.
+func isUserLink(f *doctype.Field) bool {
+	return f.Fieldtype == "User" || f.Fieldtype == "Link" && f.Options == "User"
+}
+
 // checkField validates column name against dt for a selectable field.
 func checkField(dt *doctype.DocType, ctx, shown, name string) error {
 	if systemCols[name] {
@@ -326,7 +372,7 @@ func (d *Definition) validateRest(dt *doctype.DocType, check func(string, string
 			return err
 		}
 	}
-	return nil
+	return d.validateUserNames(dt)
 }
 
 var (
