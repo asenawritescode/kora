@@ -62,9 +62,9 @@
       "android_schema": "kora-mobile-app/app/src/main/assets/contracts/engine-v2.json",
       "android_schema_sha256": "9c2ceee786c0b3c4d1c7b484a2ee37878229f6a95d0bac9adbfce97518e4430c",
       "android_manifest": "kora-mobile-app/app/src/main/java/com/kora/mobile/generated/EngineContractManifest.kt",
-      "android_manifest_sha256": "c3df511921400714cd1bfa1ff966cac32a5c9057b841aacc8a5c897a06044313",
+      "android_manifest_sha256": "33368d35356c7976ada01c79879c544810b14df7653dfe711d3f7c74840e6e45",
       "cloud_manifest": "kora-cloud/contract-fixtures/engine-v2-manifest.json",
-      "cloud_manifest_sha256": "722025cc6c0780e2678b663603a0400aa2010fdd41d7f5eb9e81c9fabe57ff84"
+      "cloud_manifest_sha256": "ed3a62c134c8543f6daf3d1b8b976dfdc6ad992e7ab89675c8f5c78b6d6b761f"
     }
   ]
 }
