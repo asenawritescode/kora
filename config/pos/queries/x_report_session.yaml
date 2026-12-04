@@ -15,3 +15,4 @@ filters:
   - {field: name, op: eq, value: $input.till_session}
 fields: [name, shift, register, cashier, status, creation]
 limit: 1
+user_names: [cashier]

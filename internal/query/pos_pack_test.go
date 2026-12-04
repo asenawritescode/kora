@@ -39,6 +39,45 @@ func TestPOSPackQueries(t *testing.T) {
 	}
 }
 
+// posNamedPeople is what the till shows as a person, not a login id (K3b): each query keeps its id
+// and publishes <field>_name beside it. recent_sales is deliberately not listed.
+var posNamedPeople = map[string]string{"my_session": "cashier", "last_close": "cashier", "my_sales": "owner", "x_report_session": "cashier"}
+
+func TestPOSPackQueriesPublishPeopleNames(t *testing.T) {
+	dts, err := doctype.ParseDirectory("../../config/pos/doctypes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := doctype.NewRegistry()
+	for _, d := range dts {
+		reg.Register(d)
+	}
+	defs, err := LoadDir("../../config/pos/queries", reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, d := range defs {
+		field, named := posNamedPeople[d.Name]
+		out := d.OutputFields()
+		if !named {
+			for _, k := range out {
+				if k == "cashier_name" || k == "owner_name" {
+					t.Errorf("%s publishes %q, want no person name", d.Name, k)
+				}
+			}
+			continue
+		}
+		seen++
+		if !slices.Contains(out, field) || !slices.Contains(out, field+"_name") {
+			t.Errorf("%s output %v, want %s and %s_name", d.Name, out, field, field)
+		}
+	}
+	if seen != len(posNamedPeople) {
+		t.Fatalf("checked %d of %d named queries", seen, len(posNamedPeople))
+	}
+}
+
 func TestPOSTodayTotals(t *testing.T) {
 	dts, err := doctype.ParseDirectory("../../config/pos/doctypes")
 	if err != nil {
@@ -117,6 +156,7 @@ func TestPOSPackQueriesAcceptEmptyInput(t *testing.T) {
 		"CREATE TABLE `tabSale__payments` (name TEXT, parent TEXT, method TEXT, amount NUMERIC, payment_account TEXT, verification TEXT)",
 		"CREATE TABLE `tabTill Session` (name TEXT, shift TEXT, register TEXT, location TEXT, cashier TEXT, status TEXT, opening_float NUMERIC, expected_cash NUMERIC, closing_count NUMERIC, creation TEXT)",
 		"CREATE TABLE `tabRegister` (name TEXT, register_name TEXT, location TEXT, enabled INTEGER)",
+		"CREATE TABLE `_kora_user` (name TEXT, full_name TEXT)",
 		"INSERT INTO `tabRegister` VALUES ('R1','Front','L1',1),('R0','Old','L1',0)",
 		"INSERT INTO `tabSale` VALUES ('S1','R1','C1','Paid','TS1','2026-11-06 09:00:00',10,'ann'),('S2','R1','C1','Paid','TS1','2026-11-05 09:00:00',99,'ann'),('S3','R1','C1','Return','TS1','2026-11-06 10:00:00',4,'bob')",
 		"INSERT INTO `tabSale__payments` VALUES ('P1','S1','Cash',10,NULL,NULL),('P2','S2','Cash',99,NULL,NULL),('P3','S3','Cash',4,NULL,NULL)",
@@ -235,6 +275,7 @@ func TestPOSMySession(t *testing.T) {
 	}
 	conn.SetMaxOpenConns(1)
 	for _, s := range []string{
+		"CREATE TABLE `_kora_user` (name TEXT, full_name TEXT)",
 		"CREATE TABLE `tabTill Session` (name TEXT, shift TEXT, register TEXT, location TEXT, cashier TEXT, status TEXT, opening_float NUMERIC, expected_cash NUMERIC, creation TEXT)",
 		"INSERT INTO `tabTill Session` VALUES ('TS1','SH1','R1','L1','ann','Open',500,500,'2026-11-06 08:00:00'),('TS0','SH0','R1','L1','ann','Closed',5,5,'2026-11-05 08:00:00'),('TS2','SH2','R2','L1','bob','Open',100,100,'2026-11-06 09:00:00')",
 	} {
@@ -510,6 +551,7 @@ func TestPOSSaleDetailQueries(t *testing.T) {
 	}
 	conn.SetMaxOpenConns(1)
 	for _, s := range []string{
+		"CREATE TABLE `_kora_user` (name TEXT, full_name TEXT)",
 		"CREATE TABLE `tabSale` (name TEXT, register TEXT, customer TEXT, status TEXT, creation TEXT, total NUMERIC, owner TEXT)",
 		"CREATE TABLE `tabSale__items` (name TEXT, parent TEXT, idx INTEGER, item TEXT, quantity NUMERIC, currency TEXT, unit_price NUMERIC, amount NUMERIC)",
 		"CREATE TABLE `tabSale__payments` (name TEXT, parent TEXT, idx INTEGER, method TEXT, amount NUMERIC, currency TEXT, reference TEXT, payment_account TEXT, verification TEXT)",

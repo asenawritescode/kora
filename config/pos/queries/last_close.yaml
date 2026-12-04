@@ -13,3 +13,4 @@ filters:
 fields: [name, cashier, closing_count, left_in_drawer, closed_at]
 sort: [{field: closed_at, dir: desc}]
 limit: 1
+user_names: [cashier]
