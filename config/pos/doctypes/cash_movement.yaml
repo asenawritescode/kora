@@ -50,7 +50,35 @@ fields:
     fieldtype: User
     label: Cashier
     read_only: true
+  # Recorded: the cash already moved. Waiting, Approved, Declined and Cancelled
+  # belong to a pay-out request: Waiting moves no cash, and the answer is stored
+  # here for the till to show. Rows from before this field read as Recorded.
+  - fieldname: status
+    fieldtype: Select
+    label: Status
+    options: |
+      Recorded
+      Waiting
+      Approved
+      Declined
+      Cancelled
+    default: Recorded
+    in_list_view: true
+  - fieldname: decided_by
+    fieldtype: User
+    label: Decided By
+    read_only: true
+  - fieldname: decided_at
+    fieldtype: Datetime
+    label: Decided At
+    read_only: true
+  - fieldname: decision_note
+    fieldtype: Data
+    label: Decision Note
 doc_constraints:
+  # The one pay-out limit of the pack. It applies to direct pay-outs only; a
+  # request over the limit is sent as Waiting (request_pay_out).
   - type: predicate
-    predicate: '(if (== direction "Out") (<= amount 1000) 1)'
-    message: Needs owner approval (coming soon)
+    condition: '(and (== direction "Out") (== status "Recorded"))'
+    predicate: '(<= amount 1000)'
+    message: Over the limit. Ask for approval.

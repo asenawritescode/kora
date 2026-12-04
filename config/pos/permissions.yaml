@@ -452,6 +452,34 @@
 - doctype: module.pos.core.operation.record_pay_out
   role: Cashier
   write: true
+- doctype: module.pos.core.operation.request_pay_out
+  role: Owner
+  write: true
+- doctype: module.pos.core.operation.request_pay_out
+  role: Manager
+  write: true
+- doctype: module.pos.core.operation.request_pay_out
+  role: Cashier
+  write: true
+- doctype: module.pos.core.operation.cancel_pay_out_request
+  role: Owner
+  write: true
+- doctype: module.pos.core.operation.cancel_pay_out_request
+  role: Manager
+  write: true
+- doctype: module.pos.core.operation.cancel_pay_out_request
+  role: Cashier
+  write: true
+- doctype: module.pos.core.query.pay_out_requests
+  role: Owner
+  read: true
+- doctype: module.pos.core.query.pay_out_requests
+  role: Manager
+  read: true
+- doctype: module.pos.core.query.pay_out_requests
+  role: Cashier
+  read: true
+  if_owner: true
 - doctype: module.pos.core.query.x_report
   role: Owner
   read: true

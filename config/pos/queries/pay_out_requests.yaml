@@ -1,0 +1,18 @@
+# The till's pay-out requests and their answers, newest first. Direct pay-outs
+# (status Recorded) are not requests and are left out.
+name: pay_out_requests
+module_owner_id: pos.core
+capability: pos.till
+operation: pay_out_requests
+source: Cash Movement
+permission: read
+scope: tenant
+owner_field: cashier
+input:
+  till_session: {type: string, max_length: 140}
+filters:
+  - {field: till_session, op: eq, value: $input.till_session}
+  - {field: status, op: ne, value: Recorded}
+fields: [name, amount, reason, note, cashier, status, decided_by, decided_at, decision_note, creation]
+sort: [{field: creation, dir: desc}]
+limit: 50

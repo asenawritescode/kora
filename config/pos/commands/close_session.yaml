@@ -31,6 +31,12 @@ require:
         name: $input.shift
         status: Open
     message: This shift is already closed
+  - not_exists:
+      record: Cash Movement
+      where:
+        till_session: $steps.till.name
+        status: Waiting
+    message: A pay-out request is still waiting. Cancel it or wait for the answer.
 transaction:
   - as: zreport
     create:
