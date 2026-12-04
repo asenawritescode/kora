@@ -362,7 +362,7 @@ func (h *Handler) HandlePageManifestByRoute(c *gin.Context) {
 		if manifest != nil && manifest.Spec.Route == route {
 			normalizeManifestBindings(manifest, h.siteRegistry(c))
 			manifest.EnsurePrimaryDataBindings()
-			c.JSON(http.StatusOK, Response{Data: manifest})
+			writeConditionalJSON(c, Response{Data: manifest})
 			return
 		}
 	}

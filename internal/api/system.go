@@ -398,7 +398,7 @@ func (h *Handler) HandleSystemNavigation(c *gin.Context) {
 		supportedCapabilities = append(supportedCapabilities, "workflow.orchestration.v2")
 	}
 
-	c.JSON(http.StatusOK, Response{
+	writeConditionalJSON(c, Response{
 		Data: NavigationResponse{
 			Modules:               modules,
 			Views:                 views,

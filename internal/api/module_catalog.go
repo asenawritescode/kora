@@ -39,7 +39,7 @@ func (h *Handler) HandleApplicationCatalog(c *gin.Context) {
 		writeError(c, http.StatusForbidden, "permission.denied", "Published module access is not granted for this legal entity", nil)
 		return
 	}
-	c.JSON(http.StatusOK, Response{Data: catalog})
+	writeConditionalJSON(c, Response{Data: catalog})
 }
 
 func (h *Handler) buildApplicationCatalog(c *gin.Context, execution policy.Execution, scope contract.BusinessScope) (contract.ApplicationCatalog, error) {
