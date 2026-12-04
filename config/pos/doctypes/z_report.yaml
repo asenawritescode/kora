@@ -1,0 +1,19 @@
+# One row per closed till session. The record's name is the tenant's Z report
+# number (Z-0001, Z-0002, ...), allocated by close_session so the series never
+# repeats or skips on a refused close.
+name: Z Report
+module_owner_id: pos.core
+module_ownership_mode: commands_only
+module_access: published
+module: POS
+naming_series: Z-.####
+title_field: till_session
+search_fields: till_session
+fields:
+  - fieldname: till_session
+    fieldtype: Link
+    options: Till Session
+    label: Till Session
+    reqd: true
+    unique: true
+    in_list_view: true

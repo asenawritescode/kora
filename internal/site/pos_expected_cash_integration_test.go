@@ -318,7 +318,7 @@ func runPOSExpectedCash(t *testing.T, driver string, conn *sql.DB, dbName string
 	}
 	// Voided sale is excluded; lines are method, count, total.
 	flat := strings.Join(strings.Fields(strings.ReplaceAll(rendered[0], "-", "")), " ")
-	for _, w := range []string{"SALES Card 1 KES 200.00 Cash 1 KES 300.00 REFUNDS Cash 1 KES 100.00", "Opening float KES 500.00 Expected cash KES 700.00 Counted KES 690.00 VARIANCE KES 10.00"} {
+	for _, w := range []string{"SALES Sales 2 KES 500.00 Card 1 KES 200.00 Cash 1 KES 300.00 REFUNDS Cash 1 KES 100.00", "Opening float KES 500.00 Expected cash KES 700.00 Counted KES 690.00 VARIANCE KES 10.00"} {
 		if !strings.Contains(flat, w) {
 			t.Fatalf("z report missing %q:\n%s", w, rendered[0])
 		}

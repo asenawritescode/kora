@@ -19,11 +19,12 @@ import (
 	"github.com/asenawritescode/kora/internal/kernel"
 	"github.com/asenawritescode/kora/internal/outbox"
 	"github.com/asenawritescode/kora/internal/policy"
+	"github.com/asenawritescode/kora/internal/query"
 )
 
 // TestPOSCashMovementAcrossDialects records pay-ins and pay-outs on an open
 // till and checks expected_cash and the E5 counters on both dialects. A
-// pay-out over the limit is refused with the owner-approval message in the
+// pay-out over the limit is refused with the ask-for-approval message in the
 // error details. record_pay_in and record_pay_out refuse the other direction's
 // reasons on the reason field.
 func TestPOSCashMovementAcrossDialects(t *testing.T) {
@@ -158,7 +159,7 @@ func runPOSCashMovement(t *testing.T, driver string, conn *sql.DB, dbName string
 	want("after pay-out", "payout_total", 300)
 
 	_, cerr := move("Out", "Stock purchase", 1500)
-	if cerr == nil || !strings.Contains(string(cerr.Details), "Needs owner approval (coming soon)") {
+	if cerr == nil || !strings.Contains(string(cerr.Details), "Over the limit. Ask for approval.") {
 		t.Fatalf("pay-out over limit not refused with owner-approval message: %+v", cerr)
 	}
 	want("after refused pay-out", "expected_cash", 400)
@@ -200,7 +201,7 @@ func runPOSCashMovement(t *testing.T, driver string, conn *sql.DB, dbName string
 	if _, cerr := payment("pos.record_pay_out", "Owner added cash", 50); cerr == nil || cerr.Field != "reason" {
 		t.Fatalf("pay-in reason on pay-out not refused on reason: %+v", cerr)
 	}
-	if _, cerr := payment("pos.record_pay_out", "Stock purchase", 1500); cerr == nil || !strings.Contains(string(cerr.Details), "Needs owner approval (coming soon)") {
+	if _, cerr := payment("pos.record_pay_out", "Stock purchase", 1500); cerr == nil || !strings.Contains(string(cerr.Details), "Over the limit. Ask for approval.") {
 		t.Fatalf("pay-out over limit via record_pay_out not refused: %+v", cerr)
 	}
 	want("after refused per-direction moves", "expected_cash", 2000)
@@ -217,5 +218,71 @@ func runPOSCashMovement(t *testing.T, driver string, conn *sql.DB, dbName string
 	want("after per-direction pay-out", "payout_total", 400)
 	if n := str("SELECT COUNT(*) FROM "+table("Cash Movement")+" WHERE till_session = ?", till); n != "5" {
 		t.Fatalf("cash movements recorded = %s, want 5", n)
+	}
+	if n := str("SELECT COUNT(*) FROM "+table("Cash Movement")+" WHERE till_session = ? AND status = ?", till, "Recorded"); n != "5" {
+		t.Fatalf("direct movements read as Recorded = %s, want 5", n)
+	}
+
+	// A request over the limit waits and moves no cash. It does not count as a pay-out.
+	requests := func() []map[string]any {
+		t.Helper()
+		defs, err := query.LoadDir(filepath.Join("..", "..", "config", "pos", "queries"), reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range defs {
+			if d.Name != "pay_out_requests" {
+				continue
+			}
+			pg, err := query.Run(ctx, conn, dialect, d, query.Request{FullRead: true, Actor: "Administrator", Now: time.Now(), Input: map[string]any{"till_session": till}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return pg.Rows
+		}
+		t.Fatal("query pay_out_requests missing")
+		return nil
+	}
+	if rows := requests(); len(rows) != 0 {
+		t.Fatalf("requests before any request = %v", rows)
+	}
+	asked := must("pos.request_pay_out", map[string]any{"data": map[string]any{
+		"till_session": till, "reason": "Stock purchase", "amount": 1500, "note": "asking"}})
+	request := fmt.Sprint(asked["steps"].([]any)[0].(map[string]any)["name"])
+	want("after request", "expected_cash", 1900)
+	want("after request", "payout_count", 2)
+	want("after request", "payout_total", 400)
+	rows := requests()
+	if len(rows) != 1 || fmt.Sprint(rows[0]["name"]) != request || fmt.Sprint(rows[0]["status"]) != "Waiting" || !strings.HasPrefix(fmt.Sprint(rows[0]["amount"]), "1500") {
+		t.Fatalf("requests after ask = %v, want one Waiting row %s", rows, request)
+	}
+	if _, cerr := payment("pos.request_pay_out", "Owner added cash", 50); cerr == nil || cerr.Field != "reason" {
+		t.Fatalf("pay-in reason on a request not refused on reason: %+v", cerr)
+	}
+
+	// The till cannot close while a request waits.
+	shiftClose := func() *contract.Error {
+		_, cerr := exec("pos.close_session", map[string]any{"data": map[string]any{"shift": shift, "closing_count": 1900}})
+		return cerr
+	}
+	if cerr := shiftClose(); cerr == nil || !strings.Contains(string(cerr.Details)+cerr.Message, "A pay-out request is still waiting") {
+		t.Fatalf("close with a waiting request not refused: %+v", cerr)
+	}
+	if got := cell("status"); got != "Open" {
+		t.Fatalf("till status after refused close = %q, want Open", got)
+	}
+
+	// Cancelling answers the request and frees the till.
+	must("pos.cancel_pay_out_request", map[string]any{"data": map[string]any{"movement": request}})
+	if rows := requests(); len(rows) != 1 || fmt.Sprint(rows[0]["status"]) != "Cancelled" {
+		t.Fatalf("requests after cancel = %v", rows)
+	}
+	want("after cancel", "expected_cash", 1900)
+	want("after cancel", "payout_count", 2)
+	if _, cerr := exec("pos.cancel_pay_out_request", map[string]any{"data": map[string]any{"movement": request}}); cerr == nil {
+		t.Fatal("cancelling a cancelled request was not refused")
+	}
+	if cerr := shiftClose(); cerr != nil {
+		t.Fatalf("close after cancel: %+v", cerr)
 	}
 }

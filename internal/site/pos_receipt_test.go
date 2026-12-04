@@ -96,8 +96,12 @@ func TestPOSSaleReceiptRenders(t *testing.T) {
 
 func TestPOSZReportRenders(t *testing.T) {
 	data := print.Data{
-		Doc: map[string]any{"name": "TILL-1", "opening_float": 500.0, "expected_cash": 700.0, "closing_count": 690.0, "variance": -10.0},
+		Doc: map[string]any{"name": "TILL-1", "opening_float": 500.0, "expected_cash": 700.0, "closing_count": 690.0, "variance": -10.0,
+			"z_number": "Z-0007", "register": "REG-1", "cashier": "Wanjiru", "creation": "2026-12-03 06:00:00", "closed_at": "2026-12-03 09:29:00",
+			"difference_reason": "Wrong change given", "left_in_drawer": 200.0, "taken_out": 490.0},
 		Queries: map[string][]map[string]any{
+			"sales":     {{"sale_count": 3, "gross": 700.0}},
+			"payouts":   {{"reason": "Transport", "payout_count": 2, "total": 60.0}},
 			"by_method": {{"method": "Cash", "payment_count": 2, "total": 300.0}, {"method": "Card", "payment_count": 1, "total": 200.0}},
 			"refunds":   {{"method": "Cash", "payment_count": 1, "total": 100.0}},
 			"by_account": {{"payment_account": "PA-0001", "verification": "manually_recorded", "method": "Mobile Money", "payment_count": 1, "total": 120.0},
@@ -116,14 +120,14 @@ func TestPOSZReportRenders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(f.Queries) != 3 {
+		if len(f.Queries) != 5 {
 			t.Fatalf("%s queries = %v", file, f.Queries)
 		}
 		txt, err := f.RenderText(data, print.Options{Currency: "KES", Precision: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, w := range []string{"Z REPORT", "TILL-1", "KES 300.00", "KES 200.00", "REFUNDS", "KES 100.00", "KES 500.00", "KES 700.00", "KES 690.00", "VARIANCE", "-10.00", "BY ACCOUNT", "PA-0001", "KES 120.00", "Mobile Money - manually recorded", "PA-0002"} {
+		for _, w := range []string{"Z REPORT", "TILL-1", "KES 300.00", "KES 200.00", "REFUNDS", "KES 100.00", "KES 500.00", "KES 700.00", "KES 690.00", "VARIANCE", "-10.00", "BY ACCOUNT", "PA-0001", "KES 120.00", "Mobile Money - manually recorded", "PA-0002", "Z-0007", "Register: REG-1", "Cashier: Wanjiru", "Opened: 2026-12-03 06:00:00", "Closed: 2026-12-03 09:29:00", "KES 700.00", "PAY-OUTS", "Transport", "KES 60.00", "Reason: Wrong change given", "Left in drawer", "KES 200.00", "Taken out", "KES 490.00"} {
 			if !strings.Contains(txt, w) {
 				t.Errorf("%s missing %q\n%s", file, w, txt)
 			}
