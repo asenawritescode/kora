@@ -15,3 +15,4 @@ filters:
 fields: [name, register, customer, total, status, creation, owner, till_session]
 sort: [{field: creation, dir: desc}]
 limit: 1
+user_names: [owner]

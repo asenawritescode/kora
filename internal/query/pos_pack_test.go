@@ -41,7 +41,7 @@ func TestPOSPackQueries(t *testing.T) {
 
 // posNamedPeople is what the till shows as a person, not a login id (K3b): each query keeps its id
 // and publishes <field>_name beside it. recent_sales is deliberately not listed.
-var posNamedPeople = map[string]string{"my_session": "cashier", "last_close": "cashier", "my_sales": "owner", "x_report_session": "cashier"}
+var posNamedPeople = map[string]string{"my_session": "cashier", "last_close": "cashier", "my_sales": "owner", "refund_lookup": "owner", "x_report_session": "cashier"}
 
 func TestPOSPackQueriesPublishPeopleNames(t *testing.T) {
 	dts, err := doctype.ParseDirectory("../../config/pos/doctypes")
