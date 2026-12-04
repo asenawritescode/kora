@@ -120,3 +120,13 @@ func (c *CommandResource) applyInputDefaults(input map[string]any) {
 		}
 	}
 }
+
+// validateGates checks the conditions that decide whether a step runs: when,
+// and optional, which only makes sense for a for_each over an input list.
+func (c *CommandResource) validateGates(i int) error {
+	step := c.Steps[i]
+	if step.Optional && !strings.HasPrefix(step.ForEach, "$input.") {
+		return fmt.Errorf("command %q: step %d optional requires a for_each over an $input list", c.FullName(), i)
+	}
+	return c.validateWhen(i)
+}

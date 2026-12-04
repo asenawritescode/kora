@@ -47,6 +47,11 @@ fields:
     options: Till Count Line
     label: Closing Count Lines
     description: Notes and coins counted out of the till at close. Optional.
+  - fieldname: held
+    fieldtype: Table
+    options: Held Close Line
+    label: Held Sales at Close
+    description: What the cashier chose for each held sale at close, keep or void. A held sale not listed is kept.
   - fieldname: expected_cash
     fieldtype: Currency
     label: Expected Cash
@@ -62,6 +67,11 @@ fields:
   - fieldname: closed_at
     fieldtype: Datetime
     label: Closed At
+  - fieldname: z_number
+    fieldtype: Data
+    label: Z Report Number
+    read_only: true
+    description: The tenant's Z-NNNN number, assigned by close_session.
   - fieldname: difference_reason
     fieldtype: Select
     label: Difference Reason

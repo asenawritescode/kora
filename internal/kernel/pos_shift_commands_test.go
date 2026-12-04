@@ -98,10 +98,23 @@ func TestPOSCloseSessionCommandParse(t *testing.T) {
 	if def.Input.Record != "Till Session" || def.Permission != "write" {
 		t.Fatalf("close_session input/permission = %q/%q, want Till Session/write", def.Input.Record, def.Permission)
 	}
-	if len(def.Steps) != 2 || def.Steps[0].Update == nil || def.Steps[1].Update == nil {
+	// Steps: the Z report, the till, the held sales kept, the held sales voided, the shift.
+	if len(def.Steps) != 5 || def.Steps[0].Create == nil || def.Steps[1].Update == nil || def.Steps[4].Update == nil {
 		t.Fatalf("steps = %#v", def.Steps)
 	}
-	till, shift := def.Steps[0].Update, def.Steps[1].Update
+	// E8: the Z report number is allocated first and stored on the till.
+	if z := def.Steps[0]; z.As != "zreport" || z.Create.Record != "Z Report" || z.Create.Values["till_session"] != "$steps.till.name" {
+		t.Fatalf("z report step = %#v", z)
+	}
+	for i, action := range map[int]string{2: "Keep", 3: "Void"} {
+		if step := def.Steps[i]; step.ForEach != "$input.held" || !step.Optional || step.Where["action"] != action || step.Update == nil || step.Update.Message == "" {
+			t.Fatalf("held step %d = %#v", i, step)
+		}
+	}
+	till, shift := def.Steps[1].Update, def.Steps[4].Update
+	if till.Values["z_number"] != "$steps.zreport.name" {
+		t.Fatalf("till z_number = %v", till.Values["z_number"])
+	}
 	if till.Record != "Till Session" || till.Values["closing_count"] != "$input.closing_count" || till.Values["status"] != "Closed" || till.Values["closed_at"] != "$now" {
 		t.Fatalf("till update = %#v", till)
 	}

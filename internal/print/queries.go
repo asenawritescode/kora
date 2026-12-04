@@ -6,7 +6,7 @@ import (
 )
 
 // MaxQueries caps the queries: entries of one format.
-const MaxQueries = 4
+const MaxQueries = 6
 
 var queryKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 

@@ -126,6 +126,9 @@ func resolveUpdateTarget(txMgr *orm.TxManager, dt *doctype.DocType, step *StepUp
 		return "", contract.NewError(contract.CodeDependencyUnavailable, fmt.Sprintf("step %d: lookup failed", index))
 	}
 	if !found {
+		if step.Message != "" {
+			return "", contract.NewError(contract.CodeNotFound, step.Message)
+		}
 		return "", contract.NewError(contract.CodeNotFound, fmt.Sprintf("step %d: no %s matches", index, dt.Name))
 	}
 	return name, nil

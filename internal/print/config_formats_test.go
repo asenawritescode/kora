@@ -30,10 +30,14 @@ func configFormatData() Data {
 			"items":         []map[string]any{line, free},
 			"payments":      []map[string]any{{"method": "Cash", "amount": n("1000")}, {"method": "Card", "amount": n("240.5")}},
 			"opening_float": n("500"), "expected_cash": n("12345.678"), "closing_count": n("12300"), "variance": n("-45.678"),
+			"z_number": "Z-0007", "register": "REG-1", "cashier": "Wanjiru", "creation": "2026-12-03 06:00:00", "closed_at": "2026-12-03 09:29:00",
+			"difference_reason": "Wrong change given", "left_in_drawer": n("2000"), "taken_out": n("10300"),
 		},
 		Queries: map[string][]map[string]any{
 			"by_method":  {pay("Cash", "", "", "3", "1500"), pay("Card", "", "", "1", "240.5")},
 			"refunds":    {pay("Cash", "", "", "1", "-20")},
+			"sales":      {{"sale_count": n("4"), "gross": n("1740.5")}},
+			"payouts":    {{"reason": "Transport", "payout_count": n("2"), "total": n("300")}},
 			"by_account": {pay("Mobile", "Till 1", "manually_recorded", "2", "0"), pay("Card", "Bank", "verified", "1", "99.99")},
 		},
 	}

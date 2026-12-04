@@ -61,7 +61,7 @@ func (c *CommandResource) RequiredInputs() []string {
 		add(e.Sum, e.Count)
 	}
 	for _, s := range c.Steps {
-		add(s.ForEach)
+		add(s.requiredForEach())
 		addMap(s.Where)
 		if s.Ensure != nil {
 			addMap(s.Ensure.Where)
@@ -107,4 +107,13 @@ func (c *CommandResource) inputError(input map[string]any) *contract.Error {
 		return err
 	}
 	return nil
+}
+
+// requiredForEach returns the list a step iterates when the payload must carry
+// it, and "" for an optional step, which runs no times without the list.
+func (s CommandStep) requiredForEach() string {
+	if s.Optional {
+		return ""
+	}
+	return s.ForEach
 }

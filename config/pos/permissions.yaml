@@ -536,3 +536,61 @@
 - doctype: module.pos.core.query.waiting_pay_outs
   role: Manager
   read: true
+- doctype: Z Report
+  role: Owner
+  read: true
+  write: false
+  create: false
+  delete: false
+- doctype: Z Report
+  role: Manager
+  read: true
+  write: false
+  create: false
+  delete: false
+- doctype: Z Report
+  role: Cashier
+  read: true
+  write: false
+  create: false
+  delete: false
+- doctype: module.pos.core.query.z_report
+  role: Owner
+  read: true
+- doctype: module.pos.core.query.z_report
+  role: Manager
+  read: true
+- doctype: module.pos.core.query.z_report
+  role: Cashier
+  read: true
+  if_owner: true
+- doctype: module.pos.core.query.z_report_sales
+  role: Owner
+  read: true
+- doctype: module.pos.core.query.z_report_sales
+  role: Manager
+  read: true
+- doctype: module.pos.core.query.z_report_payouts
+  role: Owner
+  read: true
+- doctype: module.pos.core.query.z_report_payouts
+  role: Manager
+  read: true
+- doctype: Held Close Line
+  role: Owner
+  read: true
+  write: false
+  create: false
+  delete: false
+- doctype: Held Close Line
+  role: Manager
+  read: true
+  write: false
+  create: false
+  delete: false
+- doctype: Held Close Line
+  role: Cashier
+  read: true
+  write: false
+  create: false
+  delete: false
