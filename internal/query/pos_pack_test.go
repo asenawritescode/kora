@@ -182,10 +182,10 @@ func TestPOSPackQueriesAcceptEmptyInput(t *testing.T) {
 				return
 			}
 			if d.Name == "held_sales" {
-				// The till is named: without it the held list is refused, not guessed.
+				// The register is named: without it the held list is refused, not guessed.
 				var ie *InputError
-				if _, err := Run(context.Background(), conn, db.Resolve("libsql"), d, Request{FullRead: true, Now: now, Input: map[string]any{}}); !errors.As(err, &ie) || ie.Field != "till_session" {
-					t.Fatalf("held_sales without till_session = %v, want InputError on till_session", err)
+				if _, err := Run(context.Background(), conn, db.Resolve("libsql"), d, Request{FullRead: true, Now: now, Input: map[string]any{}}); !errors.As(err, &ie) || ie.Field != "register" {
+					t.Fatalf("held_sales without register = %v, want InputError on register", err)
 				}
 				return
 			}

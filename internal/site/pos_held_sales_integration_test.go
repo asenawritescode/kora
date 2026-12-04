@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,8 +26,10 @@ import (
 )
 
 // TestPOSHeldSalesAcrossDialects holds sales under reserved numbers: replays are
-// safe, a till holds 20 at most, delete voids a held sale, and held sales take no
-// stock, no cash and no place in the sales lists.
+// safe, a register holds 20 at most, delete voids a held sale, and held sales take
+// no stock, no cash and no place in the sales lists. Held sales belong to the
+// register: they carry over to its next till session, which can list, pay, hold
+// again and delete them, while another register's held sales stay out of reach.
 func TestPOSHeldSalesAcrossDialects(t *testing.T) {
 	for _, tc := range []struct{ driver, env string }{
 		{"mysql", "KORA_SITE_DISPOSABLE_MYSQL_DSN"},
@@ -131,14 +134,15 @@ func runPOSHeldSales(t *testing.T, driver string, conn *sql.DB, dbName string) {
 		t.Fatal(err)
 	}
 	number := func(n int) string { return fmt.Sprintf("%s%05d", prefix, first+int64(n)) }
-	hold := func(key string, n int) *contract.Error {
+	holdNo := func(key, num, reg string) *contract.Error {
 		_, cerr := exec("pos.hold_sale", key, map[string]any{"data": map[string]any{
-			"register": register, "till_session": till, "location": loc, "sale_number": number(n),
+			"register": reg, "till_session": till, "location": loc, "sale_number": num,
 			"held_name": "07:55 AM", "held_at": "2026-11-18 07:55:00", "held_by": "Joseph K.",
 			"items": []map[string]any{{"item": tea, "quantity": 1, "unit_price": 100, "amount": 100}},
 		}})
 		return cerr
 	}
+	hold := func(key string, n int) *contract.Error { return holdNo(key, number(n), register) }
 	// money reads a stored amount as a plain decimal, whatever the dialect's scale.
 	money := func(q string, args ...any) string {
 		d, err := decimal.NewFromString(str(q, args...))
@@ -196,7 +200,7 @@ func runPOSHeldSales(t *testing.T, driver string, conn *sql.DB, dbName string) {
 	if n := str("SELECT COUNT(*) FROM "+table("Sale")+" WHERE name = ?", number(0)); n != "1" {
 		t.Fatalf("re-hold wrote %s rows", n)
 	}
-	// The limit: twenty held on this till, the twenty-first is refused.
+	// The limit: twenty held on this register, the twenty-first is refused.
 	for n := 1; n < 20; n++ {
 		if cerr := hold(fmt.Sprintf("key-%d", n), n); cerr != nil {
 			t.Fatalf("hold %d: %+v", n, cerr)
@@ -289,5 +293,120 @@ func runPOSHeldSales(t *testing.T, driver string, conn *sql.DB, dbName string) {
 	// Totals count the one paid sale (100), never the held ones.
 	if rows := cashRow("today_totals")["rows"].([]map[string]any); len(rows) != 1 || fmt.Sprint(rows[0]["sale_count"]) != "1" {
 		t.Fatalf("today_totals = %v, want the one paid sale", rows)
+	}
+
+	// Held sales belong to the register. Another register holds one sale first.
+	expected1 := expected()
+	must("pos.close_session", map[string]any{"data": map[string]any{"shift": shift, "closing_count": 600}})
+	registerB := id("Register", map[string]any{"register_name": "Back", "location": loc, "enabled": 1})
+	openedB := must("pos.open_session", map[string]any{"data": map[string]any{"register": registerB, "location": loc, "opening_float": 500}})
+	shiftB := fmt.Sprint(openedB["steps"].([]any)[0].(map[string]any)["name"])
+	till1 := till
+	till = str("SELECT name FROM "+table("Till Session")+" WHERE shift = ?", shiftB)
+	must("pos.reserve_numbers", map[string]any{"data": map[string]any{"till_session": till}})
+	blockStart := func() (string, int64) {
+		var p string
+		var f int64
+		if err := conn.QueryRow(kdb.Rebind(dialect, "SELECT prefix, first_number FROM _kora_number_block WHERE owner = ?"), till).Scan(&p, &f); err != nil {
+			t.Fatal(err)
+		}
+		return p, f
+	}
+	prefixB, firstB := blockStart()
+	heldB := fmt.Sprintf("%s%05d", prefixB, firstB)
+	if cerr := holdNo("key-b", heldB, registerB); cerr != nil {
+		t.Fatalf("hold on the other register: %+v", cerr)
+	}
+	if cerr := holdNo("key-wrong-register", fmt.Sprintf("%s%05d", prefixB, firstB+1), register); cerr == nil || !strings.Contains(cerr.Message, "Till is not open") {
+		t.Fatalf("hold for a register other than the till's = %+v, want a refusal", cerr)
+	}
+	must("pos.close_session", map[string]any{"data": map[string]any{"shift": shiftB, "closing_count": 500}})
+
+	// Session 2 of the first register: session 1 is closed and its held sales remain.
+	opened2 := must("pos.open_session", map[string]any{"data": map[string]any{"register": register, "location": loc, "opening_float": 500}})
+	shift2 := fmt.Sprint(opened2["steps"].([]any)[0].(map[string]any)["name"])
+	till = str("SELECT name FROM "+table("Till Session")+" WHERE shift = ?", shift2)
+	till2 := till
+	must("pos.reserve_numbers", map[string]any{"data": map[string]any{"till_session": till2}})
+	prefix2, first2 := blockStart()
+	// heldList reads the held_sales query for a register; it takes no till session.
+	heldList := func(regName string) []map[string]any {
+		t.Helper()
+		defs, err := query.LoadDir(filepath.Join("..", "..", "config", "pos", "queries"), reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range defs {
+			if d.Name == "held_sales" {
+				pg, err := query.Run(ctx, conn, dialect, d, query.Request{FullRead: true, Input: map[string]any{"register": regName}, Actor: "Administrator", Now: time.Now()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return pg.Rows
+			}
+		}
+		t.Fatal("held_sales missing")
+		return nil
+	}
+	expectedOf := func(name string) string {
+		return money("SELECT expected_cash FROM "+table("Till Session")+" WHERE name = ?", name)
+	}
+	saleSession := func(num string) string {
+		return str("SELECT till_session FROM "+table("Sale")+" WHERE name = ?", num)
+	}
+	if rows := heldList(register); len(rows) != 19 {
+		t.Fatalf("session 2 lists %d held sales of the register, want the 19 session 1 kept", len(rows))
+	}
+	if rows := heldList(registerB); len(rows) != 1 || rows[0]["name"] != heldB {
+		t.Fatalf("the other register lists %v, want its one held sale", rows)
+	}
+	// Another register's held sale cannot be deleted from this till.
+	if _, cerr := exec("pos.delete_held_sale", "", map[string]any{"data": map[string]any{"sale": heldB, "till_session": till2}}); cerr == nil || !strings.Contains(cerr.Message, "held sale of this register") {
+		t.Fatalf("delete of another register's held sale = %+v, want the register refusal", cerr)
+	}
+	if str("SELECT status FROM "+table("Sale")+" WHERE name = ?", heldB) != "Held" {
+		t.Fatal("the other register's held sale changed")
+	}
+	// Pay session 1's held sale in session 2: it moves there, with its cash.
+	if saleSession(number(2)) != till1 {
+		t.Fatalf("held sale 2 starts in %s, want session 1", saleSession(number(2)))
+	}
+	if cerr := pay(2, "pay-2"); cerr != nil {
+		t.Fatalf("pay a carried-over held sale: %+v", cerr)
+	}
+	if status(2) != "Paid" || saleSession(number(2)) != till2 {
+		t.Fatalf("carried-over sale: status=%s session=%s, want Paid in session 2", status(2), saleSession(number(2)))
+	}
+	if got := expectedOf(till2); got != "600" {
+		t.Fatalf("session 2 expected cash = %s, want 600 (float 500 + the paid sale)", got)
+	}
+	if got := expectedOf(till1); got != expected1 {
+		t.Fatalf("session 1 expected cash = %s, want %s unchanged", got, expected1)
+	}
+	// Holding it again under session 2 moves it too and keeps it held.
+	if cerr := hold("key-rehold-3", 3); cerr != nil {
+		t.Fatalf("re-hold a carried-over sale: %+v", cerr)
+	}
+	if status(3) != "Held" || saleSession(number(3)) != till2 {
+		t.Fatalf("re-held sale: status=%s session=%s", status(3), saleSession(number(3)))
+	}
+	// Delete a carried-over sale from session 2: it is voided and moves nothing else.
+	if _, cerr := exec("pos.delete_held_sale", "", map[string]any{"data": map[string]any{"sale": number(4), "till_session": till2}}); cerr != nil {
+		t.Fatalf("delete a carried-over held sale: %+v", cerr)
+	}
+	if status(4) != "Void" {
+		t.Fatalf("deleted carried-over sale = %s, want Void", status(4))
+	}
+	// The limit counts the register: 17 held now, so three new ones fill it and the next is refused.
+	for n := 0; n < 3; n++ {
+		if cerr := holdNo(fmt.Sprintf("key-s2-%d", n), fmt.Sprintf("%s%05d", prefix2, first2+int64(n)), register); cerr != nil {
+			t.Fatalf("hold %d in session 2: %+v", n, cerr)
+		}
+	}
+	if cerr := holdNo("key-s2-over", fmt.Sprintf("%s%05d", prefix2, first2+3), register); cerr == nil || cerr.Type != contract.CodeConflict {
+		t.Fatalf("21st held sale of the register = %+v, want a conflict", cerr)
+	}
+	if rows := heldList(register); len(rows) != 20 {
+		t.Fatalf("register lists %d held sales, want 20", len(rows))
 	}
 }
