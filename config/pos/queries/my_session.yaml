@@ -12,3 +12,4 @@ filters:
 fields: [name, shift, register, location, cashier, opening_float, expected_cash, creation]
 sort: [{field: creation, dir: desc}]
 limit: 1
+user_names: [cashier]
