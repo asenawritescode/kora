@@ -57,15 +57,23 @@ Card                                  KES 240.50
 === ../../config/pos/print_formats/z_report.yaml (text)
                   CORNER SHOP
                     Z REPORT
+                     Z-0007
                 2026-12-03 09:30
 ------------------------------------------------
 Till: DOC-0001
+Register: REG-1
+Cashier: Wanjiru
+Opened: 2026-12-03 06:00:00
+Closed: 2026-12-03 09:29:00
 ------------------------------------------------
 SALES
+Sales                        4      KES 1,740.50
 Cash                         3      KES 1,500.00
 Card                         1        KES 240.50
 REFUNDS
 Cash                         1        KES -20.00
+PAY-OUTS
+Transport                    2        KES 300.00
 BY ACCOUNT
 Till 1                       2          KES 0.00
 Mobile - manually recorded
@@ -76,12 +84,18 @@ Opening float                         KES 500.00
 Expected cash                      KES 12,345.68
 Counted                            KES 12,300.00
 VARIANCE                              KES -45.68
+Reason: Wrong change given
+Left in drawer                      KES 2,000.00
+Taken out                          KES 10,300.00
 ------------------------------------------------
 === (html)
 <article class="z-report">
-  <h1>Corner Shop &middot; Z report</h1>
+  <h1>Corner Shop &middot; Z report Z-0007</h1>
   <p>Till DOC-0001 &middot; 2026-12-03 09:30</p>
+  <p>Register REG-1 &middot; Cashier Wanjiru</p>
+  <p>Opened 2026-12-03 06:00:00 &middot; Closed 2026-12-03 09:29:00</p>
   <h2>SALES</h2>
+  <p class="sale-total">4 sales &middot; KES 1,740.50</p>
   <table class="sales">
     <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
     <tbody>
@@ -94,6 +108,13 @@ VARIANCE                              KES -45.68
     <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
     <tbody>
     <tr><td>Cash</td><td>1</td><td>KES -20.00</td></tr>
+    </tbody>
+  </table>
+  <h2>PAY-OUTS</h2>
+  <table class="payouts">
+    <thead><tr><th scope="col">Reason</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+    <tr><td>Transport</td><td>2</td><td>KES 300.00</td></tr>
     </tbody>
   </table>
   <h2>BY ACCOUNT</h2>
@@ -111,6 +132,9 @@ VARIANCE                              KES -45.68
       <tr><th scope="row">Expected cash</th><td>KES 12,345.68</td></tr>
       <tr><th scope="row">Counted cash</th><td>KES 12,300.00</td></tr>
       <tr class="variance"><th scope="row">Variance</th><td><strong>KES -45.68</strong></td></tr>
+      <tr><th scope="row">Reason</th><td>Wrong change given</td></tr>
+      <tr><th scope="row">Left in drawer</th><td>KES 2,000.00</td></tr>
+      <tr><th scope="row">Taken out</th><td>KES 10,300.00</td></tr>
     </tbody>
   </table>
 </article>
@@ -118,15 +142,23 @@ VARIANCE                              KES -45.68
 === ../../config/pos/print_formats/z_report_reprint.yaml (text)
                   CORNER SHOP
                     Z REPORT
+                     Z-0007
                 2026-12-03 09:30
 ------------------------------------------------
 Till: DOC-0001
+Register: REG-1
+Cashier: Wanjiru
+Opened: 2026-12-03 06:00:00
+Closed: 2026-12-03 09:29:00
 ------------------------------------------------
 SALES
+Sales                        4      KES 1,740.50
 Cash                         3      KES 1,500.00
 Card                         1        KES 240.50
 REFUNDS
 Cash                         1        KES -20.00
+PAY-OUTS
+Transport                    2        KES 300.00
 BY ACCOUNT
 Till 1                       2          KES 0.00
 Mobile - manually recorded
@@ -137,12 +169,18 @@ Opening float                         KES 500.00
 Expected cash                      KES 12,345.68
 Counted                            KES 12,300.00
 VARIANCE                              KES -45.68
+Reason: Wrong change given
+Left in drawer                      KES 2,000.00
+Taken out                          KES 10,300.00
 ------------------------------------------------
 === (html)
 <article class="z-report">
-  <h1>Corner Shop &middot; Z report</h1>
+  <h1>Corner Shop &middot; Z report Z-0007</h1>
   <p>Till DOC-0001 &middot; 2026-12-03 09:30</p>
+  <p>Register REG-1 &middot; Cashier Wanjiru</p>
+  <p>Opened 2026-12-03 06:00:00 &middot; Closed 2026-12-03 09:29:00</p>
   <h2>SALES</h2>
+  <p class="sale-total">4 sales &middot; KES 1,740.50</p>
   <table class="sales">
     <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
     <tbody>
@@ -155,6 +193,13 @@ VARIANCE                              KES -45.68
     <thead><tr><th scope="col">Method</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
     <tbody>
     <tr><td>Cash</td><td>1</td><td>KES -20.00</td></tr>
+    </tbody>
+  </table>
+  <h2>PAY-OUTS</h2>
+  <table class="payouts">
+    <thead><tr><th scope="col">Reason</th><th scope="col">Count</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+    <tr><td>Transport</td><td>2</td><td>KES 300.00</td></tr>
     </tbody>
   </table>
   <h2>BY ACCOUNT</h2>
@@ -172,6 +217,9 @@ VARIANCE                              KES -45.68
       <tr><th scope="row">Expected cash</th><td>KES 12,345.68</td></tr>
       <tr><th scope="row">Counted cash</th><td>KES 12,300.00</td></tr>
       <tr class="variance"><th scope="row">Variance</th><td><strong>KES -45.68</strong></td></tr>
+      <tr><th scope="row">Reason</th><td>Wrong change given</td></tr>
+      <tr><th scope="row">Left in drawer</th><td>KES 2,000.00</td></tr>
+      <tr><th scope="row">Taken out</th><td>KES 10,300.00</td></tr>
     </tbody>
   </table>
 </article>

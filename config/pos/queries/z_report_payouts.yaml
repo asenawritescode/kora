@@ -1,0 +1,19 @@
+# Z report pay-outs: cash taken out of the drawer during a till session, by reason.
+name: z_report_payouts
+module_owner_id: pos.core
+capability: pos.till
+operation: z_report_payouts
+source: Cash Movement
+permission: read
+scope: tenant
+input:
+  till_session: {type: string, max_length: 140}
+filters:
+  - {field: till_session, op: eq, value: $input.till_session}
+  - {field: direction, op: eq, value: Out}
+group_by: [reason]
+aggregates:
+  - {name: payout_count, fn: count}
+  - {name: total, fn: sum, field: amount}
+sort: [{field: reason, dir: asc}]
+limit: 20

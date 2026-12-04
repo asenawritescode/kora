@@ -1,0 +1,22 @@
+# Z report header for one closed till session: its number, register, cashier,
+# opened and closed times, and the cash reconciliation (float, expected, counted,
+# difference and its reason, left in the drawer, taken out). The sales, refund and
+# pay-out sections are z_report_sales, refunds_by_method, payments_by_method and
+# z_report_payouts, read with the same till_session. Opened is creation, written
+# by open_session.
+name: z_report
+module_owner_id: pos.core
+capability: pos.till
+operation: z_report
+source: Till Session
+permission: read
+scope: tenant
+owner_field: cashier
+input:
+  till_session: {type: string, max_length: 140}
+filters:
+  - {field: name, op: eq, value: $input.till_session}
+  - {field: status, op: eq, value: Closed}
+fields: [name, z_number, register, cashier, creation, closed_at, opening_float, expected_cash, closing_count, variance, difference_reason, left_in_drawer, taken_out]
+limit: 1
+user_names: [cashier]

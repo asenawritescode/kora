@@ -62,6 +62,11 @@ fields:
   - fieldname: closed_at
     fieldtype: Datetime
     label: Closed At
+  - fieldname: z_number
+    fieldtype: Data
+    label: Z Report Number
+    read_only: true
+    description: The tenant's Z-NNNN number, assigned by close_session.
   - fieldname: difference_reason
     fieldtype: Select
     label: Difference Reason

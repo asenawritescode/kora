@@ -1,0 +1,19 @@
+# Z report sales line: how many sales the till session took and their gross.
+# Held sales, returns and voids are not sales. Like payments_by_method it is
+# granted to Owner and Manager only.
+name: z_report_sales
+module_owner_id: pos.core
+capability: pos.till
+operation: z_report_sales
+source: Sale
+permission: read
+scope: tenant
+input:
+  till_session: {type: string, max_length: 140}
+filters:
+  - {field: till_session, op: eq, value: $input.till_session}
+  - {field: status, op: eq, value: Paid}
+aggregates:
+  - {name: sale_count, fn: count}
+  - {name: gross, fn: sum, field: total}
+limit: 1

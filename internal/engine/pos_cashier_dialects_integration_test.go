@@ -643,10 +643,10 @@ func TestPOSCashierDayAcrossDialects(t *testing.T) {
 				text, html                   []string
 			}{
 				{"owner close_session own till (shift 1)", "Owner", "z_report", "close_session", ownerClose, 200,
-					[]string{"Z REPORT", "Till: " + till, "SALES Cash 1 360.00 REFUNDS Cash 1 180.00", "Opening float 500.00 Expected cash 680.00 Counted 680.00 VARIANCE 0.00"},
+					[]string{"Z REPORT", "Till: " + till, "Cash 1 360.00 REFUNDS Cash 1 180.00", "Opening float 500.00 Expected cash 680.00 Counted 680.00 VARIANCE 0.00"},
 					[]string{"<h2>SALES</h2>", "<tr><td>Cash</td><td>1</td><td>360.00</td></tr>", "<h2>REFUNDS</h2>", "<tr><td>Cash</td><td>1</td><td>180.00</td></tr>", "<h2>Totals</h2>", `<th scope="row">Opening float</th><td>500.00</td>`, `<th scope="row">Expected cash</th><td>680.00</td>`, `<th scope="row">Counted cash</th><td>680.00</td>`, "<strong>0.00</strong>"}},
 				{"owner close_session own till", "Owner", "z_report", "close_session", ownerSessionClose, 200,
-					[]string{"Z REPORT", "Till: " + ownerTill, "SALES REFUNDS ", "Opening float 40.00 Expected cash 40.00 Counted 50.00 VARIANCE 10.00"},
+					[]string{"Z REPORT", "Till: " + ownerTill, "SALES Sales 0 0.00 REFUNDS ", "Opening float 40.00 Expected cash 40.00 Counted 50.00 VARIANCE 10.00"},
 					[]string{"<h2>SALES</h2>", "<h2>Totals</h2>", `<th scope="row">Opening float</th><td>40.00</td>`, `<th scope="row">Expected cash</th><td>40.00</td>`, `<th scope="row">Counted cash</th><td>50.00</td>`, "<strong>10.00</strong>"}},
 				{"z_report with another operation ref", "Owner", "z_report", "open_session", ownerClose, 400, nil, nil},
 				// Policy (#396): the per-method Z report is an Owner/Manager/Administrator
