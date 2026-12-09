@@ -12,9 +12,8 @@ jobs:
     continue-on-error: true # non-blocking during M1; sibling repos sync after the last ticket
     runs-on: ubuntu-latest
     env:
-      # The Engine checkout is <workspace>/kora; sibling repositories are
-      # checked out beside it, under <workspace>.
-      KORA_PROJECTS_ROOT: ${{ github.workspace }}/..
+      # Consumer checkouts live under the Actions workspace.
+      KORA_PROJECTS_ROOT: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,27 +33,27 @@ jobs:
           repository: asenawritescode/kora-cloud
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
           ref: be1b059fb72049540f6384f72c99e063f78bd5dd
-          path: ../kora-cloud
+          path: kora-cloud
           ssh-key: ${{ secrets.KORA_CLOUD_READONLY_DEPLOY_KEY }}
       - uses: actions/checkout@v4
         with:
           repository: asenawritescode/kora-ui
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
           ref: 1e6d2341da80b1b34d633094bb407a5e7490dc1b
-          path: ../kora-studio-mvp
+          path: kora-studio-mvp
           ssh-key: ${{ secrets.KORA_UI_READONLY_DEPLOY_KEY }}
       - uses: actions/checkout@v4
         with:
           repository: asenawritescode/kora-ts-extension-sdk
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
           ref: 65e13260f0dadd81790132769bdb611fc265e968
-          path: ../kora-ts-sdk
+          path: kora-ts-sdk
       - uses: actions/checkout@v4
         with:
           repository: asenawritescode/kora-mobile-app
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
           ref: 7a4eca6e2572f14876baf486e47a7826e95ef7f5
-          path: ../kora-mobile
+          path: kora-mobile
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
@@ -85,7 +84,7 @@ jobs:
           python3 scripts/check-consumer-import-boundaries.py
       - name: Decode shared Engine fixtures in the TypeScript SDK
         run: |
-          cd ../kora-ts-sdk
+          cd kora-ts-sdk
           bun install --frozen-lockfile
           bun test src/contract-fixtures.test.ts
           bun run build
