@@ -71,6 +71,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - name: Provide sibling Engine path for Cloud module replacement
+        run: ln -s "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/kora"
       - name: Verify producer generation and every consumer pin
         run: |
           go run ./contract/gen -check
