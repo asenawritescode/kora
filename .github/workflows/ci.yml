@@ -76,7 +76,10 @@ jobs:
           python3 scripts/sync-contract-consumers.py --check
           python3 scripts/check-contract-fixture-manifest.py
       - name: Verify architecture import graph
-        run: python3 scripts/architecture-import-graph.py --check
+        run: |
+          python3 scripts/architecture-import-graph.py --check
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_check_consumer_import_boundaries.py
+          python3 scripts/check-consumer-import-boundaries.py
       - name: Decode shared Engine fixtures in the TypeScript SDK
         run: |
           cd kora-ts-sdk

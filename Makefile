@@ -57,6 +57,8 @@ check-cross-repo-contracts:            ## Verify consumer contracts, route inven
 	python3 scripts/check-contract-fixture-manifest.py
 	go run ./cmd/route-inventory -check
 	python3 scripts/architecture-import-graph.py --check
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_check_consumer_import_boundaries.py
+	python3 scripts/check-consumer-import-boundaries.py
 	python3 scripts/check-cloud-engine-boundary.py
 
 check-selfhost-backup:                  ## Test self-host backup and restore helpers
