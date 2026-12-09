@@ -889,64 +889,10 @@
       "to": "github.com/asenawritescode/kora/internal/expression"
     },
     {
-      "from": "github.com/asenawritescode/kora/internal/analytics",
-      "from_module": "engine",
-      "kind": "production",
-      "to": "github.com/asenawritescode/kora/contract"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/analytics",
-      "from_module": "engine",
-      "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/db"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/analytics",
-      "from_module": "engine",
-      "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/doctype"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/analytics",
-      "from_module": "engine",
-      "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/eventstream"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/analytics",
-      "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/contract"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/analytics",
-      "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/db"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/analytics",
-      "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/dbaccess"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/analytics",
-      "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/doctype"
-    },
-    {
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/contract"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/api",
-      "from_module": "engine",
-      "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api",
@@ -959,6 +905,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/auth"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/cloudrelay"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api",
@@ -988,6 +940,18 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/envcompat"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/eventbus"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/eventstream"
     },
     {
@@ -1006,6 +970,12 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/facts"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/kernel"
     },
     {
@@ -1013,6 +983,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/management"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/metrics"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api",
@@ -1096,6 +1072,12 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/projection"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/recon"
     },
     {
@@ -1138,7 +1120,31 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/tenantcurrency"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/tenantruntime"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/titles"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api",
@@ -1157,18 +1163,6 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/api",
-      "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/api",
-      "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/api/ai"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api",
@@ -1216,6 +1210,12 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/facts"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/kernel"
     },
     {
@@ -1228,7 +1228,19 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/metrics"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/net"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/netguard"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api",
@@ -1264,6 +1276,12 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/projection"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/recon"
     },
     {
@@ -1294,12 +1312,6 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/secret"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/api",
-      "from_module": "engine",
-      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/site"
     },
     {
@@ -1312,6 +1324,12 @@
       "from": "github.com/asenawritescode/kora/internal/api",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/workflow"
     },
     {
@@ -1319,12 +1337,6 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/contract"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/api/ai",
-      "from_module": "engine",
-      "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api/ai",
@@ -1354,7 +1366,19 @@
       "from": "github.com/asenawritescode/kora/internal/api/ai",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/envcompat"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api/ai",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/kernel"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api/ai",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/numeric"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api/ai",
@@ -1383,14 +1407,20 @@
     {
       "from": "github.com/asenawritescode/kora/internal/api/ai",
       "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/contract"
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api/ai",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/textmatch"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api/ai",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
+      "to": "github.com/asenawritescode/kora/contract"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/api/ai",
@@ -1414,6 +1444,12 @@
       "from": "github.com/asenawritescode/kora/internal/api/ai",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/envcompat"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api/ai",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/kernel"
     },
     {
@@ -1427,6 +1463,12 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/policy"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/api/ai",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/secret"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/application/process",
@@ -1870,6 +1912,12 @@
       "from": "github.com/asenawritescode/kora/internal/auth",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/envcompat"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/auth",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/extension"
     },
     {
@@ -1960,12 +2008,6 @@
       "from": "github.com/asenawritescode/kora/internal/cli",
       "from_module": "engine",
       "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/cli",
-      "from_module": "engine",
-      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/application/purchasing/engineadapter"
     },
     {
@@ -1979,6 +2021,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/auth"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cli",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/cloudrelay"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/cli",
@@ -2020,6 +2068,18 @@
       "from": "github.com/asenawritescode/kora/internal/cli",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/eventbus"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cli",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/facts"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cli",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/ingress"
     },
     {
@@ -2045,6 +2105,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/net"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cli",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/outbox"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/cli",
@@ -2080,6 +2146,12 @@
       "from": "github.com/asenawritescode/kora/internal/cli",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/usage"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cli",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/sdk/management"
     },
     {
@@ -2098,19 +2170,13 @@
       "from": "github.com/asenawritescode/kora/internal/cli",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/cli",
-      "from_module": "engine",
-      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/auth"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/cli",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/db"
+      "to": "github.com/asenawritescode/kora/internal/dbaccess"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/cli",
@@ -2123,6 +2189,18 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/engine"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cli",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/eventbus"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cli",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/facts"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/cli",
@@ -2146,6 +2224,12 @@
       "from": "github.com/asenawritescode/kora/internal/cli",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/print"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cli",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/script"
     },
     {
@@ -2155,6 +2239,36 @@
       "to": "github.com/asenawritescode/kora/internal/site"
     },
     {
+      "from": "github.com/asenawritescode/kora/internal/cloudrelay",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/envcompat"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cloudrelay",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/eventbus"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cloudrelay",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/eventstream"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cloudrelay",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/eventbus"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/cloudrelay",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/eventstream"
+    },
+    {
       "from": "github.com/asenawritescode/kora/internal/configstore",
       "from_module": "engine",
       "kind": "production",
@@ -2189,30 +2303,6 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/doctype"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/configstore",
-      "from_module": "engine",
-      "kind": "xtest",
-      "to": "github.com/asenawritescode/kora/internal/configstore"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/configstore",
-      "from_module": "engine",
-      "kind": "xtest",
-      "to": "github.com/asenawritescode/kora/internal/db"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/configstore",
-      "from_module": "engine",
-      "kind": "xtest",
-      "to": "github.com/asenawritescode/kora/internal/doctype"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/configstore",
-      "from_module": "engine",
-      "kind": "xtest",
-      "to": "github.com/asenawritescode/kora/internal/site"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/db",
@@ -2247,6 +2337,12 @@
     {
       "from": "github.com/asenawritescode/kora/internal/doctype",
       "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/textmatch"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/doctype",
+      "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
     },
@@ -2272,12 +2368,6 @@
       "from": "github.com/asenawritescode/kora/internal/engine",
       "from_module": "engine",
       "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/engine",
-      "from_module": "engine",
-      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/api"
     },
     {
@@ -2297,6 +2387,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/auth"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/cloudrelay"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/engine",
@@ -2332,6 +2428,12 @@
       "from": "github.com/asenawritescode/kora/internal/engine",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/eventbus"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/eventstream"
     },
     {
@@ -2345,6 +2447,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/extension/tokencache"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/facts"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/engine",
@@ -2434,6 +2542,12 @@
       "from": "github.com/asenawritescode/kora/internal/engine",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/projection"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/query"
     },
     {
@@ -2500,7 +2614,19 @@
       "from": "github.com/asenawritescode/kora/internal/engine",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/tenantruntime"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/usage"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/engine",
@@ -2530,12 +2656,6 @@
       "from": "github.com/asenawritescode/kora/internal/engine",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/engine",
-      "from_module": "engine",
-      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/api"
     },
     {
@@ -2543,6 +2663,12 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/auth"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/cloudrelay"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/engine",
@@ -2572,6 +2698,12 @@
       "from": "github.com/asenawritescode/kora/internal/engine",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/eventbus"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/eventstream"
     },
     {
@@ -2585,6 +2717,12 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/management"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/metrics"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/engine",
@@ -2650,6 +2788,12 @@
       "from": "github.com/asenawritescode/kora/internal/engine",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/schema"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/script"
     },
     {
@@ -2674,6 +2818,12 @@
       "from": "github.com/asenawritescode/kora/internal/engine",
       "from_module": "engine",
       "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/usage"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/engine",
+      "from_module": "engine",
+      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/webhook"
     },
     {
@@ -2681,6 +2831,30 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/workflow"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/eventbus",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/eventbus",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/eventstream"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/eventbus",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/eventbus",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/eventstream"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/eventstream",
@@ -2723,6 +2897,78 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/extension"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/dbaccess"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/eventstream"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/numeric"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/outbox"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/facts",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/ingress",
@@ -2865,6 +3111,12 @@
     {
       "from": "github.com/asenawritescode/kora/internal/management",
       "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/management",
+      "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
     },
@@ -2909,6 +3161,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/mcp",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/api"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/mcp",
@@ -2943,6 +3201,12 @@
     {
       "from": "github.com/asenawritescode/kora/internal/mcp",
       "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/policy"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/mcp",
+      "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
     },
@@ -2969,6 +3233,54 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/metrics",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/metrics",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/metrics",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/metrics",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/metrics",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/titles"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/metrics",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/metrics",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/metrics",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/natsprovider",
@@ -3112,6 +3424,36 @@
       "from": "github.com/asenawritescode/kora/internal/orm",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/orm",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/tenantcurrency"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/orm",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/orm",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/textmatch"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/orm",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/titles"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/orm",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/workflow"
     },
     {
@@ -3151,6 +3493,18 @@
       "to": "github.com/asenawritescode/kora/internal/script"
     },
     {
+      "from": "github.com/asenawritescode/kora/internal/orm",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/orm",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/tenanttime"
+    },
+    {
       "from": "github.com/asenawritescode/kora/internal/outbox",
       "from_module": "engine",
       "kind": "production",
@@ -3171,6 +3525,12 @@
     {
       "from": "github.com/asenawritescode/kora/internal/outbox",
       "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/storage"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/outbox",
+      "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
     },
@@ -3178,13 +3538,19 @@
       "from": "github.com/asenawritescode/kora/internal/outbox",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
+      "to": "github.com/asenawritescode/kora/internal/db"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/outbox",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/db"
+      "to": "github.com/asenawritescode/kora/internal/eventstream"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/outbox",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/storage"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/payment",
@@ -3256,12 +3622,6 @@
       "from": "github.com/asenawritescode/kora/internal/plugin",
       "from_module": "engine",
       "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/plugin",
-      "from_module": "engine",
-      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/db"
     },
     {
@@ -3269,6 +3629,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/policy"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/plugin",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/projection"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/plugin",
@@ -3280,12 +3646,6 @@
       "from": "github.com/asenawritescode/kora/internal/plugin",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/plugin",
-      "from_module": "engine",
-      "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/db"
     },
     {
@@ -3293,6 +3653,12 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/policy"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/plugin",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/projection"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/policy",
@@ -3311,6 +3677,18 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/projection",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/projection",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/db"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/query",
@@ -3347,6 +3725,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/recon",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/plugin"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/recon",
@@ -3425,6 +3809,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/requests"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/requests/sqlstore",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/requests/sqlstore",
@@ -3489,6 +3879,12 @@
     {
       "from": "github.com/asenawritescode/kora/internal/scheduler",
       "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/scheduler",
+      "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
     },
@@ -3609,6 +4005,18 @@
     {
       "from": "github.com/asenawritescode/kora/internal/script",
       "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/script/qjs"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/script",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/tenantcurrency"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/script",
+      "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
     },
@@ -3641,12 +4049,6 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/contract"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/site",
-      "from_module": "engine",
-      "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/site",
@@ -3688,6 +4090,12 @@
       "from": "github.com/asenawritescode/kora/internal/site",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/metrics"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/site",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/notifications/sqlstore"
     },
     {
@@ -3724,6 +4132,18 @@
       "from": "github.com/asenawritescode/kora/internal/site",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/script"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/site",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/site",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/workflow"
     },
     {
@@ -3737,12 +4157,6 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/site",
-      "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/site",
@@ -3772,13 +4186,7 @@
       "from": "github.com/asenawritescode/kora/internal/site",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/natsprovider"
-    },
-    {
-      "from": "github.com/asenawritescode/kora/internal/site",
-      "from_module": "engine",
-      "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/net"
+      "to": "github.com/asenawritescode/kora/internal/metrics"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/site",
@@ -3805,6 +4213,18 @@
       "to": "github.com/asenawritescode/kora/internal/script"
     },
     {
+      "from": "github.com/asenawritescode/kora/internal/tenantcurrency",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/tenantcurrency",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
       "from": "github.com/asenawritescode/kora/internal/tenantruntime",
       "from_module": "engine",
       "kind": "production",
@@ -3814,13 +4234,13 @@
       "from": "github.com/asenawritescode/kora/internal/tenantruntime",
       "from_module": "engine",
       "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
+      "to": "github.com/asenawritescode/kora/internal/auth"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/tenantruntime",
       "from_module": "engine",
       "kind": "production",
-      "to": "github.com/asenawritescode/kora/internal/auth"
+      "to": "github.com/asenawritescode/kora/internal/cloudrelay"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/tenantruntime",
@@ -3881,6 +4301,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/print"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/tenantruntime",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/projection"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/tenantruntime",
@@ -3928,6 +4354,12 @@
       "from": "github.com/asenawritescode/kora/internal/tenantruntime",
       "from_module": "engine",
       "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/tenantruntime",
+      "from_module": "engine",
+      "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/webhook"
     },
     {
@@ -3941,6 +4373,78 @@
       "from_module": "engine",
       "kind": "test",
       "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/tenanttime",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/tenanttime",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/titles",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/titles",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/titles",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/titles",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/contract"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/titles",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/titles",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/usage",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/doctype"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/usage",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/envcompat"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/usage",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/db"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/usage",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/doctype"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/webhook",
@@ -3982,13 +4486,19 @@
       "from": "github.com/asenawritescode/kora/internal/webhook",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/analytics"
+      "to": "github.com/asenawritescode/kora/internal/db"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/webhook",
       "from_module": "engine",
       "kind": "test",
-      "to": "github.com/asenawritescode/kora/internal/db"
+      "to": "github.com/asenawritescode/kora/internal/dbaccess"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/webhook",
+      "from_module": "engine",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/internal/eventbus"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/webhook",
@@ -4037,6 +4547,12 @@
       "from_module": "engine",
       "kind": "production",
       "to": "github.com/asenawritescode/kora/internal/requests"
+    },
+    {
+      "from": "github.com/asenawritescode/kora/internal/workflow",
+      "from_module": "engine",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora/internal/sweep"
     },
     {
       "from": "github.com/asenawritescode/kora/internal/workflow",
@@ -4186,7 +4702,7 @@
     },
     "engine": {
       "module_path": "github.com/asenawritescode/kora",
-      "package_count": 67
+      "package_count": 79
     },
     "engine-sdk": {
       "module_path": "github.com/asenawritescode/kora/sdk",
