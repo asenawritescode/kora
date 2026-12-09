@@ -12,7 +12,9 @@ jobs:
     continue-on-error: true # non-blocking during M1; sibling repos sync after the last ticket
     runs-on: ubuntu-latest
     env:
-      KORA_PROJECTS_ROOT: ${{ github.workspace }}
+      # The Engine checkout is <workspace>/kora; sibling repositories are
+      # checked out beside it, under <workspace>.
+      KORA_PROJECTS_ROOT: ${{ github.workspace }}/..
     steps:
       - uses: actions/checkout@v4
         with:
