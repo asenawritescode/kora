@@ -547,6 +547,12 @@
       "to": "github.com/asenawritescode/kora-cloud/internal/domain"
     },
     {
+      "from": "github.com/asenawritescode/kora-cloud/internal/onboarding",
+      "from_module": "cloud",
+      "kind": "production",
+      "to": "github.com/asenawritescode/kora-cloud/cloud"
+    },
+    {
       "from": "github.com/asenawritescode/kora-cloud/internal/payments",
       "from_module": "cloud",
       "kind": "production",
@@ -839,6 +845,12 @@
       "from_module": "cloud",
       "kind": "test",
       "to": "github.com/asenawritescode/kora-cloud/internal/domain"
+    },
+    {
+      "from": "github.com/asenawritescode/kora-cloud/internal/tenantclient",
+      "from_module": "cloud",
+      "kind": "test",
+      "to": "github.com/asenawritescode/kora/contract"
     },
     {
       "from": "github.com/asenawritescode/kora-cloud/internal/testutil",
