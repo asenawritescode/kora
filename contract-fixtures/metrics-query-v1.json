@@ -1,0 +1,40 @@
+{
+  "route": "POST /api/v1/metrics/query",
+  "request": {
+    "metrics": ["sales_total"],
+    "dimensions": ["status"],
+    "filters": [
+      {"field": "status", "op": "eq", "value": "paid"}
+    ],
+    "period": {"preset": "custom"},
+    "from": "2026-11-01",
+    "to": "2026-11-30",
+    "grain": "month",
+    "compare": "previous_period",
+    "top": 10
+  },
+  "response": {
+    "data": {
+      "metrics": ["sales_total"],
+      "dimensions": ["status"],
+      "rows": [
+        {"bucket": "2026-11-01", "group": ["paid"], "values": ["1250.00"]}
+      ],
+      "previous": [
+        {"bucket": "2026-10-01", "group": ["paid"], "values": ["1100.00"]}
+      ]
+    },
+    "meta": {
+      "as_of": "2026-12-01T00:00:00Z",
+      "tier": "S",
+      "source_sequence": 42,
+      "period": {
+        "from": "2026-11-01",
+        "to": "2026-11-30",
+        "grain": "month"
+      },
+      "time_zone": "Africa/Nairobi",
+      "day_ends": "00:00"
+    }
+  }
+}
