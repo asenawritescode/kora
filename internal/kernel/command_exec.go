@@ -27,6 +27,17 @@ type admissionScope struct {
 	Snapshots *moduleSnapshotCache
 }
 
+type boundBusinessEventWriter struct {
+	writer interface {
+		Append(context.Context, *sql.Tx, contract.EventEnvelope) error
+	}
+	tx *sql.Tx
+}
+
+func (w boundBusinessEventWriter) Append(ctx context.Context, event contract.EventEnvelope) error {
+	return w.writer.Append(ctx, w.tx, event)
+}
+
 // enforceModuleLifecycleAdmissionTx serializes module-owned command admission
 // with lifecycle transitions by touching the snapshot row inside the business
 // transaction. Historical reads do not pass through this write guard.
@@ -684,7 +695,8 @@ func (k *Kernel) execDefinedCommand(ctx context.Context, run txRun, op Operation
 		if execution == nil || !execution.Verified() || execution.OwnerModuleID != eventDef.OwnerModuleID {
 			return nil, contract.NewError(contract.CodePermissionDenied, "business event requires verified owner execution")
 		}
-		if _, err := contract.AppendBusinessEvent(ctx, txMgr.WakingOutbox(k.Outbox), dbTx, k.CommandSchemas, *execution, eventDef, eventDef.PayloadSchema, op.Payload, op.Context.Site, lastRecord, lastName, op.Context.CorrelationID, opID); err != nil {
+		writer := boundBusinessEventWriter{writer: txMgr.WakingOutbox(k.Outbox), tx: dbTx}
+		if _, err := contract.AppendBusinessEvent(ctx, writer, k.CommandSchemas, *execution, eventDef, eventDef.PayloadSchema, op.Payload, op.Context.Site, lastRecord, lastName, op.Context.CorrelationID, opID); err != nil {
 			return nil, contract.NewError(contract.CodeValidationFailed, "recording owned business event failed: "+err.Error())
 		}
 	}
