@@ -39,6 +39,20 @@
         "kora-ts-sdk/contract-fixtures/client-contracts-v2.json",
         "kora-mobile-app/app/src/test/resources/contract-fixtures/client-contracts-v2.json"
       ]
+    },
+    {
+      "name": "metrics-query-v1",
+      "sha256": "78bd5d1e5922852e87a9469625cda69da5d5e17a5f7bf4ecdb0336a11ec5f83e",
+      "consumers": [
+        "kora/contract-fixtures/metrics-query-v1.json"
+      ]
+    },
+    {
+      "name": "published-query-v2",
+      "sha256": "087495fc48529b00cb1f654ae9b92f1cf9d9c1e3d32969904fcb610f45a203bf",
+      "consumers": [
+        "kora/contract-fixtures/published-query-v2.json"
+      ]
     }
   ],
   "engine_contracts": [

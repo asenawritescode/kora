@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import sys
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+PROJECTS = pathlib.Path(os.environ.get("KORA_PROJECTS_ROOT", ROOT.parent)).resolve()
 DEFAULT_MODULES = [
     ("engine", ROOT, "github.com/asenawritescode/kora"),
     ("engine-sdk", ROOT / "sdk", "github.com/asenawritescode/kora/sdk"),
-    ("cloud", ROOT.parent / "kora-cloud", "github.com/asenawritescode/kora-cloud"),
+    ("cloud", PROJECTS / "kora-cloud", "github.com/asenawritescode/kora-cloud"),
 ]
 
 

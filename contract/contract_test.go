@@ -2,10 +2,53 @@ package contract
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestSiteDirectoryV1V2CompatibilityFixtures(t *testing.T) {
+	for _, version := range []string{"v1", "v2"} {
+		t.Run(version, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "contract-fixtures", "site-directory-"+version+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var payload map[string]json.RawMessage
+			if err := json.Unmarshal(data, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if version == "v1" {
+				var response SiteDescriptor
+				if err := json.Unmarshal(data, &response); err != nil {
+					t.Fatal(err)
+				}
+				if response.Version != 1 || response.ConfigRevision == 0 {
+					t.Fatalf("unexpected v1 response: %+v", response)
+				}
+				if _, exists := payload["deployment_id"]; exists {
+					t.Fatal("v1 fixture unexpectedly contains v2 deployment field")
+				}
+				return
+			}
+			var response SiteDirectoryEntryV2
+			if err := json.Unmarshal(data, &response); err != nil {
+				t.Fatal(err)
+			}
+			if err := ValidateSiteDirectoryEntryV2(response); err != nil {
+				t.Fatalf("v2 fixture rejected: %v", err)
+			}
+			if string(response.ConfigRevision) != "9007199254740993" || string(response.DirectoryRevision) != "18446744073709551615" {
+				t.Fatalf("large v2 revisions lost precision: %+v", response)
+			}
+			if _, err := json.Marshal(response); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 // TestErrorCodesAreStable freezes the machine-readable error codes. Any rename
 // here is a breaking contract change and must be accompanied by a version bump.

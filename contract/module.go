@@ -3,7 +3,6 @@ package contract
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -2303,8 +2302,8 @@ func ValidateBusinessEvent(definition BusinessEventDefinition, owner ModuleID, s
 }
 
 func AppendBusinessEvent(ctx context.Context, writer interface {
-	Append(context.Context, *sql.Tx, EventEnvelope) error
-}, tx *sql.Tx, schemas interface {
+	Append(context.Context, EventEnvelope) error
+}, schemas interface {
 	Registered(SchemaRef) bool
 	Validate(SchemaRef, json.RawMessage) error
 }, execution ModuleExecution, definition BusinessEventDefinition, payloadSchema SchemaRef, payload json.RawMessage, site, aggregateType, aggregateID, correlationID, causationID string) (string, error) {
@@ -2317,7 +2316,7 @@ func AppendBusinessEvent(ctx context.Context, writer interface {
 	if err := ValidateBusinessEvent(definition, execution.OwnerModuleID, payloadSchema, definition.Type); err != nil {
 		return "", err
 	}
-	if writer == nil || tx == nil || schemas == nil || !schemas.Registered(payloadSchema) || !json.Valid(payload) {
+	if writer == nil || schemas == nil || !schemas.Registered(payloadSchema) || !json.Valid(payload) {
 		return "", fmt.Errorf("business event writer, transaction, and valid payload are required")
 	}
 	if err := schemas.Validate(payloadSchema, payload); err != nil {
@@ -2331,7 +2330,7 @@ func AppendBusinessEvent(ctx context.Context, writer interface {
 		return "", err
 	}
 	event := EventEnvelope{ID: NewEventID(), Type: definition.Type, Version: CurrentVersion, Source: string(execution.OwnerModuleID), Site: site, BusinessScope: execution.Scope, AggregateType: aggregateType, AggregateID: aggregateID, OccurredAt: time.Now().UTC(), CorrelationID: correlationID, CausationID: causationID, Data: data}
-	if err := writer.Append(ctx, tx, event); err != nil {
+	if err := writer.Append(ctx, event); err != nil {
 		return "", err
 	}
 	return event.ID, nil

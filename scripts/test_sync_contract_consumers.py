@@ -22,6 +22,10 @@ class SourceRevisionTest(unittest.TestCase):
             (repo / "contract").mkdir()
             (repo / "contract/gen").mkdir(parents=True)
             (repo / "contract/types.go").write_text("package contract\n")
+            (repo / "contract/generated").mkdir(parents=True)
+            (repo / "contract/schema").mkdir(parents=True)
+            (repo / "contract/generated/engine-v2.ts").write_text("artifact\n")
+            (repo / "contract/schema/engine-v2.json").write_text("{}\n")
             (repo / "contract/gen/main.go").write_text("package main\n")
             (repo / "README.md").write_text("baseline\n")
             subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
@@ -38,7 +42,7 @@ class SourceRevisionTest(unittest.TestCase):
             self.assertEqual(tree_state, "clean")
             self.assertEqual(revision, baseline_revision)
 
-            (repo / "contract/types.go").write_text("package contract // changed\n")
+            (repo / "contract/generated/engine-v2.ts").write_text("artifact // changed\n")
             self.assertEqual(MODULE.source_revision(repo)[1], "uncommitted")
 
     def test_generated_artifact_commit_is_the_published_revision(self):
@@ -98,8 +102,8 @@ class AndroidManifestTest(unittest.TestCase):
             (repo / "README.md").write_text("baseline\n")
             subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True)
             subprocess.run(["git", "-C", str(repo), "commit", "-qm", "baseline"], check=True)
-            (repo / "contract/gen").mkdir(parents=True)
-            (repo / "contract/gen/new.go").write_text("package main\n")
+            (repo / "contract/generated").mkdir(parents=True)
+            (repo / "contract/generated/engine-v2.ts").write_text("untracked artifact\n")
             self.assertEqual(MODULE.source_revision(repo)[1], "uncommitted")
 
 

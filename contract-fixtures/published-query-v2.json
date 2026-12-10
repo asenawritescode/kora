@@ -1,0 +1,21 @@
+{
+  "route": "POST /api/v1/modules/billing.core/queries/open_invoices",
+  "request": {
+    "input": {"customer_id": "customer_123", "include_overdue": true},
+    "cursor": "page-token-2",
+    "limit": 50
+  },
+  "response": {
+    "data": {
+      "data": [
+        {"invoice_id": "INV-2048", "amount_due": "125.00", "currency": "KES"}
+      ],
+      "next_cursor": "page-token-3",
+      "snapshot_token": "snapshot-2026-12-01-001",
+      "source_cursor": "billing-log-881",
+      "source_revision": "revision-881",
+      "as_of": "2026-12-01T09:30:00Z",
+      "freshness": "fresh"
+    }
+  }
+}

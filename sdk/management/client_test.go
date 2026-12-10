@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -187,6 +188,26 @@ func TestClientUsesTypedManagementRoutesAndServiceBearer(t *testing.T) {
 		t.Fatalf("HTTP calls = %d, want all management methods and capability discovery", calls)
 	}
 }
+
+func TestClientAcceptsCustomRoundTripper(t *testing.T) {
+	transport := roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Host != "engine.test" {
+			return nil, fmt.Errorf("unexpected host %q", request.URL.Host)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":{"version":2,"capabilities":["operation.read"]}}`))}, nil
+	})
+	client, err := NewClient(Config{BaseURL: "https://engine.test", HTTPClient: &http.Client{Transport: transport}, Tokens: TokenSourceFunc(func(context.Context) (string, error) { return "token", nil })})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Capabilities(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
 
 func TestClientValidatesBeforeSendingAndChecksResponseIdentity(t *testing.T) {
 	calls := 0

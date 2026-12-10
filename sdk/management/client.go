@@ -59,9 +59,14 @@ type TokenSourceFunc func(context.Context) (string, error)
 
 func (f TokenSourceFunc) Token(ctx context.Context) (string, error) { return f(ctx) }
 
+// Doer sends an HTTP request and returns its response.
+type Doer interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
 type Config struct {
 	BaseURL    string
-	HTTPClient *http.Client
+	HTTPClient Doer
 	Tokens     TokenSource
 }
 
@@ -82,13 +87,30 @@ func NewClient(cfg Config) (Client, error) {
 	if cfg.Tokens == nil {
 		return nil, fmt.Errorf("management client requires a service token source")
 	}
-	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
+	var clientCopy *http.Client
+	if cfg.HTTPClient != nil {
+		if supplied, ok := cfg.HTTPClient.(*http.Client); ok {
+			copy := *supplied
+			clientCopy = &copy
+		} else {
+			clientCopy = &http.Client{Transport: doerTransport{doer: cfg.HTTPClient}}
+		}
+	} else {
+		clientCopy = &http.Client{Timeout: 15 * time.Second}
 	}
-	clientCopy := *cfg.HTTPClient
 	clientCopy.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	base.Path = strings.TrimRight(base.Path, "/")
-	return &httpClient{base: base, http: &clientCopy, tokens: cfg.Tokens}, nil
+	return &httpClient{base: base, http: clientCopy, tokens: cfg.Tokens}, nil
+}
+
+type doerTransport struct{ doer Doer }
+
+func (t doerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.doer.Do(request)
+	if response != nil && response.Request == nil {
+		response.Request = request
+	}
+	return response, err
 }
 
 func loopbackHost(host string) bool {
