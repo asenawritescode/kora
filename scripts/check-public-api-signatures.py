@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 
-FORBIDDEN = ("internal/", "*sql.DB", "*sql.Tx", "*http.Request", "*http.Response", "*http.Client", "gin.", "*gorm.")
+FORBIDDEN = ("internal/", "sql.", "*http.Request", "*http.Response", "*http.Client", "gin.", "gorm.")
 PACKAGES = (("Engine contract", ("go", "doc", "-all", "./contract"), None),
             ("SDK management", ("go", "doc", "-all", "./management"), "sdk"),
             ("SDK tenant", ("go", "doc", "-all", "./tenant"), "sdk"))
@@ -15,12 +15,17 @@ PACKAGES = (("Engine contract", ("go", "doc", "-all", "./contract"), None),
 
 def violations(name: str, output: str) -> list[str]:
     problems = []
+    in_doer = False
     for line in output.splitlines():
         signature = line.strip()
-        if name.startswith("SDK ") and signature == "Do(*http.Request) (*http.Response, error)":
+        if signature.startswith("type "):
+            in_doer = name.startswith("SDK ") and signature == "type Doer interface {"
+        if in_doer and signature == "Do(*http.Request) (*http.Response, error)":
             continue
         if any(token in line for token in FORBIDDEN):
             problems.append(f"{name}: {signature}")
+        if in_doer and signature == "}":
+            in_doer = False
     return problems
 
 

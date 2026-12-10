@@ -9,6 +9,8 @@ Concise inventory of the Go contract and SDK packages and the HTTP surfaces they
 
 ## HTTP routes and contract families
 
+The table summarizes the principal contract-backed route families. Other public route groups include authentication, dashboard/report/metrics, system configuration and metadata, scripts, and channels; `route-inventory.json` is authoritative for the complete registered route set.
+
 | Surface | Routes | Primary contract types |
 |---|---|---|
 | Business resources (`/api` and compatibility `/api/v1`) | `GET/POST /{doctype}`, `GET/PUT/DELETE /{doctype}/{name}`, `GET /{doctype}/{name}/history`; plus module query/projection and reconciliation routes | Resource/document payloads; `PublishedQueryRequest`, `QueryResult`, `ApplicationCatalog`, `OperationReceipt`, business reconciliation types |
@@ -23,8 +25,8 @@ Business resource routes are registered under both `/api` and `/api/v1`; `/api/v
 ## Constructors and entry points
 
 - `contract.NewError(Code, message)` builds the standard typed error; `NewID`, `NewEventID`, `NewCommandID`, `NewOperationID`, and `NewCorrelationID` create ULID identifiers. Parse functions validate typed IDs. `NewRuntime` creates the capability registry; `NewStaticIssuer` creates a grant-backed handle issuer. Module execution helpers include `NewModuleExecution` and `NewCommandModuleExecution`.
-- `sdk/tenant.NewClient(tenant.Config) (*tenant.Client, error)` configures the actor token source, site, base URL, and optional HTTP client. `(*Client).WithScope(contract.BusinessScope)` returns an immutable `ScopedClient` used for catalog/query/projection, published execution, workflow and reconciliation calls.
-- `sdk/management.NewClient(management.Config) (management.Client, error)` configures the management base URL, service token source and optional HTTP client. Its interface covers pack validation, tenant provision/inspection/package/state/delete, operation polling/reconciliation, directory resolution, module lifecycle/inspection, and member planning/grant/revoke.
+- `sdk/tenant.NewClient(tenant.Config) (*tenant.Client, error)` configures the actor token source, site, base URL, and optional `Doer` transport (with `http.Client` as the default implementation). `(*Client).WithScope(contract.BusinessScope)` returns an immutable `ScopedClient` used for catalog/query/projection, published execution, workflow and reconciliation calls.
+- `sdk/management.NewClient(management.Config) (management.Client, error)` configures the management base URL, service token source and optional `Doer` transport (with `http.Client` as the default implementation). Its interface covers pack validation, tenant provision/inspection/package/state/delete, operation polling/reconciliation, directory resolution, module lifecycle/inspection, and member planning/grant/revoke.
 - Script execution types (`ExecuteRequest`, `ExecuteResult`) are data passed to an Engine host; they are not remote HTTP clients.
 
 ## Interfaces
@@ -32,6 +34,7 @@ Business resource routes are registered under both `/api` and `/api/v1`; `/api/v
 - `contract.EventPublisher`, `CommandBus`, `Consumer`, and `Handler` define provider-neutral event/command delivery. `ResourceRegistry` and `ModuleStore` define contract-level resource/module access.
 - Capability boundaries: `CapabilityHandle`, `HandleIssuer`, `BusinessReferenceResolver`, and related provider-handle interfaces. Offline sync exposes `OfflineStore`; identity includes `AuthProvider`.
 - `sdk/tenant.TokenSource` and `sdk/management.TokenSource` both use `Token(context.Context) (string, error)` but represent separate actor and management credential domains. Each has a function adapter `TokenSourceFunc`.
+- `sdk/tenant.Doer` and `sdk/management.Doer` define the exported transport seam `Do(*http.Request) (*http.Response, error)`. These request and response types are allowed only on this method; the client configs expose `Doer`, while the clients adapt it internally to `http.Client`.
 - `sdk/management.Client` is the public management client interface. The tenant client is concrete (`*tenant.Client`) with its scope-bound view (`*tenant.ScopedClient`).
 - Script host interfaces in `sdk`: `DocProvider`, `SecretProvider`, `HTTPProvider`; `KoraProvider` composes all three.
 

@@ -90,6 +90,17 @@ jobs:
           bun run build
       - name: Compile Cloud API consumer
         run: cd kora-cloud && go test ./internal/tenantclient ./internal/platform -run '^$'
+      - name: Build Studio contract consumer
+        run: |
+          cd kora-studio-mvp
+          bun install --frozen-lockfile
+          bun run build
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Compile Android contract consumer
+        run: cd kora-mobile && ./gradlew :app:compileDebugKotlin
       - name: Save Go build cache
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/cache/save@v4

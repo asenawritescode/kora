@@ -14,12 +14,17 @@ class PublicAPISignatureTests(unittest.TestCase):
     def test_accepts_contract_types(self):
         self.assertEqual(checker.violations("contract", "func Append(ctx context.Context, event EventEnvelope) error"), [])
 
-    def test_rejects_sql_and_framework_types(self):
-        output = "func New(db *sql.DB, request *http.Request) error"
-        self.assertEqual(len(checker.violations("contract", output)), 1)
+    def test_allows_http_types_only_on_doer_method(self):
+        doer = "type Doer interface {\n Do(*http.Request) (*http.Response, error)\n}"
+        self.assertEqual(checker.violations("SDK tenant", doer), [])
+        self.assertEqual(checker.violations("SDK management", doer), [])
+        self.assertEqual(len(checker.violations("SDK tenant", "type Sender interface {\n Do(*http.Request) (*http.Response, error)\n}")), 1)
 
-    def test_rejects_internal_types(self):
-        self.assertEqual(len(checker.violations("sdk", "type Client internal/service")), 1)
+    def test_rejects_forbidden_implementation_types_individually(self):
+        for value in ("*http.Request", "*http.Response", "*http.Client", "*sql.DB", "*sql.Tx", "gin.Context", "*gorm.DB", "internal/service"):
+            with self.subTest(value=value):
+                self.assertTrue(checker.violations("SDK tenant", f"func Leak(value {value}) error"))
+
 
 
 if __name__ == "__main__":

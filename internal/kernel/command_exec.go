@@ -695,8 +695,7 @@ func (k *Kernel) execDefinedCommand(ctx context.Context, run txRun, op Operation
 		if execution == nil || !execution.Verified() || execution.OwnerModuleID != eventDef.OwnerModuleID {
 			return nil, contract.NewError(contract.CodePermissionDenied, "business event requires verified owner execution")
 		}
-		writer := boundBusinessEventWriter{writer: txMgr.WakingOutbox(k.Outbox), tx: dbTx}
-		if _, err := contract.AppendBusinessEvent(ctx, writer, k.CommandSchemas, *execution, eventDef, eventDef.PayloadSchema, op.Payload, op.Context.Site, lastRecord, lastName, op.Context.CorrelationID, opID); err != nil {
+		if _, err := contract.AppendBusinessEvent(ctx, boundBusinessEventWriter{writer: txMgr.WakingOutbox(k.Outbox), tx: dbTx}, k.CommandSchemas, *execution, eventDef, eventDef.PayloadSchema, op.Payload, op.Context.Site, lastRecord, lastName, op.Context.CorrelationID, opID); err != nil {
 			return nil, contract.NewError(contract.CodeValidationFailed, "recording owned business event failed: "+err.Error())
 		}
 	}
