@@ -72,6 +72,7 @@ jobs:
           bun-version: latest
       - name: Verify producer generation and every consumer pin
         run: |
+          ln -s "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/kora"
           go run ./contract/gen -check
           python3 scripts/check-public-api-signatures.py
           python3 scripts/sync-contract-consumers.py --check
@@ -87,6 +88,8 @@ jobs:
           bun install --frozen-lockfile
           bun test src/contract-fixtures.test.ts
           bun run build
+      - name: Compile Cloud API consumer
+        run: cd kora-cloud && go test ./internal/tenantclient ./internal/platform -run '^$'
       - name: Save Go build cache
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/cache/save@v4
