@@ -156,7 +156,12 @@ func (s *Service) Preview(ctx context.Context, exec policy.Execution, definition
 	if err == nil {
 		var result PreviewResult
 		result, err = PreviewRecordDefinition(ctx, definition, record)
-		run.Steps, run.Outcome = result.Steps, result.Outcome
+		if result.Steps == nil {
+			run.Steps = []PreviewStep{}
+		} else {
+			run.Steps = result.Steps
+		}
+		run.Outcome = result.Outcome
 	}
 	if err == nil {
 		run.Status = "succeeded"

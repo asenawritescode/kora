@@ -337,9 +337,19 @@ func TestServicePreviewPersistsRedactedSuccessAndFailureHistory(t *testing.T) {
 	if failed.Status != "failed" || len(repo.previews) != 2 || strings.Contains(failed.Failure, "private@example.test") {
 		t.Fatalf("preview failure was not safely recorded: %+v", failed)
 	}
+	if failed.Steps == nil {
+		t.Fatal("failed preview steps must serialize as an empty array")
+	}
 	history, err := service.PreviewHistory(context.Background(), exec, 20)
 	if err != nil || len(history) != 2 {
 		t.Fatalf("preview history = %d, err=%v", len(history), err)
+	}
+	if history[1].Steps == nil {
+		t.Fatal("persisted failed preview steps must remain an empty array")
+	}
+	encoded, err := json.Marshal(history[1])
+	if err != nil || !strings.Contains(string(encoded), `"steps":[]`) {
+		t.Fatalf("failed preview JSON = %s, err=%v; want an empty steps array", encoded, err)
 	}
 }
 
