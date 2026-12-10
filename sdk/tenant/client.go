@@ -29,10 +29,15 @@ type TokenSourceFunc func(context.Context) (string, error)
 
 func (f TokenSourceFunc) Token(ctx context.Context) (string, error) { return f(ctx) }
 
+// Doer sends an HTTP request and returns its response.
+type Doer interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
 type Config struct {
 	BaseURL    string
 	SiteName   string
-	HTTPClient *http.Client
+	HTTPClient Doer
 	Tokens     TokenSource
 }
 
@@ -60,13 +65,30 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.Tokens == nil {
 		return nil, fmt.Errorf("tenant client requires an actor token source")
 	}
-	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
+	var httpCopy *http.Client
+	if cfg.HTTPClient != nil {
+		if supplied, ok := cfg.HTTPClient.(*http.Client); ok {
+			copy := *supplied
+			httpCopy = &copy
+		} else {
+			httpCopy = &http.Client{Transport: doerTransport{doer: cfg.HTTPClient}}
+		}
+	} else {
+		httpCopy = &http.Client{Timeout: 30 * time.Second}
 	}
-	httpCopy := *cfg.HTTPClient
 	httpCopy.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	base.Path = strings.TrimRight(base.Path, "/")
-	return &Client{base: base, site: site, http: &httpCopy, tokens: cfg.Tokens}, nil
+	return &Client{base: base, site: site, http: httpCopy, tokens: cfg.Tokens}, nil
+}
+
+type doerTransport struct{ doer Doer }
+
+func (t doerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.doer.Do(request)
+	if response != nil && response.Request == nil {
+		response.Request = request
+	}
+	return response, err
 }
 
 func loopbackHost(host string) bool {

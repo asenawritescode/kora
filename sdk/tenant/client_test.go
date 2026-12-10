@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,32 @@ func testCatalog(scope contract.BusinessScope) contract.ApplicationCatalog {
 		Schemas:              []contract.ModuleSchemaDocument{{Ref: in, Schema: json.RawMessage(`{"type":"object"}`)}, {Ref: out, Schema: json.RawMessage(`{"type":"object"}`)}},
 		AllowedEntityChoices: []contract.BusinessScope{}, Blockers: []contract.ModuleBlocker{},
 	}
+}
+
+func TestClientAcceptsCustomRoundTripper(t *testing.T) {
+	transport := tenantRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Host != "engine.test" {
+			return nil, errors.New("unexpected request host")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":{"revision":1,"business_scope":{"tenant_id":"tenant-a","kind":"tenant"},"modules":[],"published_queries":[],"published_projections":[],"published_operations":[],"schemas":[],"allowed_entity_choices":[],"blockers":[]}}`))}, nil
+	})
+	client, err := NewClient(Config{BaseURL: "https://engine.test", SiteName: "demo", HTTPClient: &http.Client{Transport: transport}, Tokens: TokenSourceFunc(func(context.Context) (string, error) { return "token", nil })})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := client.WithScope(contract.BusinessScope{TenantID: "tenant-a", Kind: contract.ScopeKindTenant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scoped.Catalog(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type tenantRoundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f tenantRoundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
 }
 
 func TestScopedClientUsesCatalogRoutesScopeAndReceiptRecovery(t *testing.T) {

@@ -7,14 +7,21 @@ import subprocess
 import sys
 
 
-FORBIDDEN = ("internal/", "*sql.DB", "*sql.Tx", "*http.Request", "*http.Response", "gin.", "*gorm.")
+FORBIDDEN = ("internal/", "*sql.DB", "*sql.Tx", "*http.Request", "*http.Response", "*http.Client", "gin.", "*gorm.")
 PACKAGES = (("Engine contract", ("go", "doc", "-all", "./contract"), None),
             ("SDK management", ("go", "doc", "-all", "./management"), "sdk"),
             ("SDK tenant", ("go", "doc", "-all", "./tenant"), "sdk"))
 
 
 def violations(name: str, output: str) -> list[str]:
-    return [f"{name}: {line.strip()}" for line in output.splitlines() if any(token in line for token in FORBIDDEN)]
+    problems = []
+    for line in output.splitlines():
+        signature = line.strip()
+        if name.startswith("SDK ") and signature == "Do(*http.Request) (*http.Response, error)":
+            continue
+        if any(token in line for token in FORBIDDEN):
+            problems.append(f"{name}: {signature}")
+    return problems
 
 
 def main() -> int:
