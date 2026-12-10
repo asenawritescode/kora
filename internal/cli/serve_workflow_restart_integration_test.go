@@ -160,9 +160,9 @@ func TestEngineProcessRestartResumesTimedWorkflow(t *testing.T) {
 	if !ok {
 		t.Fatal("resolve Engine source directory")
 	}
-	root := filepath.Dir(filepath.Dir(sourceFile))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(sourceFile)))
 	binary := filepath.Join(t.TempDir(), "kora-workflow-restart-acceptance")
-	build := exec.CommandContext(ctx, "go", "build", "-o", binary, ".")
+	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "./cmd/kora")
 	build.Dir, build.Stdout, build.Stderr = root, io.Discard, io.Discard
 	if err := build.Run(); err != nil {
 		t.Fatal("build Engine for process-restart acceptance:", err)
@@ -340,9 +340,9 @@ func TestEngineProcessRestartResumesGovernedHumanApproval(t *testing.T) {
 	if !ok {
 		t.Fatal("resolve Engine source directory")
 	}
-	root := filepath.Dir(filepath.Dir(sourceFile))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(sourceFile)))
 	binary := filepath.Join(t.TempDir(), "kora-human-workflow-restart-acceptance")
-	build := exec.CommandContext(ctx, "go", "build", "-o", binary, ".")
+	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "./cmd/kora")
 	build.Dir, build.Stdout, build.Stderr = root, io.Discard, io.Discard
 	if err := build.Run(); err != nil {
 		t.Fatal("build Engine for human-workflow restart acceptance:", err)
