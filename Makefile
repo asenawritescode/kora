@@ -45,6 +45,7 @@ restart:                           ## Rebuild Go, kill old server, start fresh
 ## Quality
 check-contracts:                      ## Verify generated schemas, fixture copies, and runtime validators
 	go run ./contract/gen -check
+	python3 scripts/check-public-api-signatures.py
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_sync_contract_consumers.py
 	python3 scripts/check-contract-fixture-manifest.py --local-only
 
@@ -60,6 +61,7 @@ check-cross-repo-contracts:            ## Verify consumer contracts, route inven
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_check_consumer_import_boundaries.py
 	python3 scripts/check-consumer-import-boundaries.py
 	python3 scripts/check-cloud-engine-boundary.py
+	python3 scripts/check-public-api-signatures.py
 
 check-selfhost-backup:                  ## Test self-host backup and restore helpers
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_selfhost_source_manifest.py scripts/test_selfhost_restore_drill.py

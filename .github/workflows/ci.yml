@@ -73,6 +73,7 @@ jobs:
       - name: Verify producer generation and every consumer pin
         run: |
           go run ./contract/gen -check
+          python3 scripts/check-public-api-signatures.py
           python3 scripts/sync-contract-consumers.py --check
           python3 scripts/check-contract-fixture-manifest.py
       - name: Verify architecture import graph
@@ -163,7 +164,9 @@ jobs:
         run: go test ./internal/application -run 'TestDomainPackagesDoNotImportOtherDomainInternals|TestDomainImportGateRejectsViolationFixture' -count=1
 
       - name: Check generated contracts
-        run: go run ./contract/gen -check
+        run: |
+          go run ./contract/gen -check
+          python3 scripts/check-public-api-signatures.py
 
       - name: Test Go SDK module
         run: cd sdk && go test ./... -count=1
