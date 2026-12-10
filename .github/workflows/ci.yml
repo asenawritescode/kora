@@ -37,7 +37,7 @@ jobs:
         with:
           repository: asenawritescode/kora-ui
           # Consumer revision that carries the synced contract; bump it when a consumer syncs a newer one.
-          ref: c8094894017c174139eebd598ee39bfa9768c6ab
+          ref: 10d571a46e910f5887de783b1ef5d29d2ba4e047
           path: kora-studio-mvp
           ssh-key: ${{ secrets.KORA_UI_READONLY_DEPLOY_KEY }}
       - uses: actions/checkout@v4
