@@ -37,8 +37,9 @@ def sha256(data: bytes) -> str:
 
 
 def source_revision(engine: Path = ENGINE) -> tuple[str, str]:
+    # Consumer manifests pin the generated wire artifacts, not unrelated
+    # contract package implementation changes such as helper signatures.
     contract_inputs = [
-        ":(glob)contract/**/*.go",
         "contract/generated/engine-v2.ts",
         "contract/schema/engine-v2.json",
     ]
