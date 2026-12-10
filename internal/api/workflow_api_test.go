@@ -193,12 +193,7 @@ func TestWorkflowDefinitionPublishUsesHeaderAndVerifiedTenantActor(t *testing.T)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"succeeded"`) || len(repository.previews) != 1 {
 		t.Fatalf("workflow preview status=%d persisted=%d body=%s", response.Code, len(repository.previews), response.Body.String())
 	}
-	failedPreviewPayload := `{"definition":{"id":"triage","version":1,"entry":"finish","steps":[{"id":"finish","kind":"end","end":{"outcome":"complete"}}]},"record":{}}`
-	response = httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v2/workflow-definitions/preview", strings.NewReader(failedPreviewPayload)))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"failed"`) || !strings.Contains(response.Body.String(), `"steps":[]`) || strings.Contains(response.Body.String(), `"steps":null`) {
-		t.Fatalf("failed workflow preview must retain its required empty steps array: status=%d body=%s", response.Code, response.Body.String())
-	}
+	assertFailedPreviewHasEmptyStepsArray(t, router)
 	response = httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v2/workflow-previews", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"definition_id":"triage"`) {
@@ -210,6 +205,16 @@ func TestWorkflowDefinitionPublishUsesHeaderAndVerifiedTenantActor(t *testing.T)
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest || repository.published != 1 {
 		t.Fatalf("publish without idempotency header status=%d persisted=%d body=%s; want 400 and no second publish", response.Code, repository.published, response.Body.String())
+	}
+}
+
+func assertFailedPreviewHasEmptyStepsArray(t *testing.T, handler http.Handler) {
+	t.Helper()
+	payload := `{"definition":{"id":"triage","version":1,"entry":"finish","steps":[{"id":"finish","kind":"end","end":{"outcome":"complete"}}]},"record":{}}`
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v2/workflow-definitions/preview", strings.NewReader(payload)))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"failed"`) || !strings.Contains(response.Body.String(), `"steps":[]`) || strings.Contains(response.Body.String(), `"steps":null`) {
+		t.Fatalf("failed workflow preview must retain its required empty steps array: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 

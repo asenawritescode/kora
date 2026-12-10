@@ -156,11 +156,7 @@ func (s *Service) Preview(ctx context.Context, exec policy.Execution, definition
 	if err == nil {
 		var result PreviewResult
 		result, err = PreviewRecordDefinition(ctx, definition, record)
-		if result.Steps == nil {
-			run.Steps = []PreviewStep{}
-		} else {
-			run.Steps = result.Steps
-		}
+		run.Steps = normalizePreviewSteps(result.Steps)
 		run.Outcome = result.Outcome
 	}
 	if err == nil {
@@ -182,6 +178,13 @@ func (s *Service) Preview(ctx context.Context, exec policy.Execution, definition
 		return run, err
 	}
 	return run, nil
+}
+
+func normalizePreviewSteps(steps []PreviewStep) []PreviewStep {
+	if steps == nil {
+		return []PreviewStep{}
+	}
+	return steps
 }
 
 func (s *Service) PreviewHistory(ctx context.Context, exec policy.Execution, limit uint16) ([]PreviewRun, error) {
