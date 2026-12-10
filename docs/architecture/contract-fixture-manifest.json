@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "snapshot_date": "2026-12-04",
+  "snapshot_date": "2026-12-10",
   "release_status": "unreleased-working-tree-snapshot",
   "fixtures": [
     {
@@ -76,9 +76,9 @@
       "android_schema": "kora-mobile-app/app/src/main/assets/contracts/engine-v2.json",
       "android_schema_sha256": "9c2ceee786c0b3c4d1c7b484a2ee37878229f6a95d0bac9adbfce97518e4430c",
       "android_manifest": "kora-mobile-app/app/src/main/java/com/kora/mobile/generated/EngineContractManifest.kt",
-      "android_manifest_sha256": "33368d35356c7976ada01c79879c544810b14df7653dfe711d3f7c74840e6e45",
+      "android_manifest_sha256": "fa1f5cafe58673ec80301f25d1a1fc125cbaf4df2a8c4436d1a18824af3bbb6a",
       "cloud_manifest": "kora-cloud/contract-fixtures/engine-v2-manifest.json",
-      "cloud_manifest_sha256": "ed3a62c134c8543f6daf3d1b8b976dfdc6ad992e7ab89675c8f5c78b6d6b761f"
+      "cloud_manifest_sha256": "e3f195ae4ced41a1cf88e1d07a64330e785ba09d856f3fa01083a6b2c566658b"
     }
   ]
 }
