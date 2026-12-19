@@ -1,0 +1,14 @@
+name: Service Request Queue
+route: /service-requests
+type: list
+layout: single
+label: Service Requests
+module: Service Desk
+source_doctype: Service Request
+components:
+  - id: request_list
+    type: record_list
+    region: main
+    label: Requests
+    source_doctype: Service Request
+    position: 0

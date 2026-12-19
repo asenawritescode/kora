@@ -36,6 +36,12 @@ type ManagementDirectory interface {
 	CurrentDirectoryRevisionContext(context.Context) (uint64, error)
 }
 
+// ManagementDirectoryPager is an optional bounded inventory capability. It
+// exposes only credential-free Engine directory descriptors.
+type ManagementDirectoryPager interface {
+	GetDirectoryDescriptorPageContext(context.Context, string, string, uint16) ([]site.Descriptor, error)
+}
+
 type TenantConfigRevisionResolver func(context.Context, string) (uint64, error)
 
 // ManagementInspectHandler serves a safe platform projection. Mutating
@@ -80,7 +86,92 @@ func (h *ManagementInspectHandler) Register(router gin.IRouter) {
 	group.GET("/tenants/:id", h.inspect)
 	group.GET("/tenants/resolve", h.resolveAlias)
 	group.GET("/directory/resolve", h.resolveDeploymentEntry)
+	group.GET("/directory/sites", h.listDirectorySites)
 	group.POST("/packages/validate", h.validatePack)
+}
+
+// listDirectorySites returns one stable, bounded inventory page. Callers pass
+// the first page's revision on subsequent requests; a changed directory fails
+// closed so Cloud never imports a mixed snapshot.
+func (h *ManagementInspectHandler) listDirectorySites(c *gin.Context) {
+	pager, ok := h.directory.(ManagementDirectoryPager)
+	if !ok {
+		writeManagementError(c, http.StatusNotImplemented, contract.CodeDependencyUnavailable, "tenant directory inventory is unavailable")
+		return
+	}
+	limit := uint64(200)
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 16)
+		if err != nil || parsed == 0 || parsed > 500 {
+			writeManagementError(c, http.StatusBadRequest, contract.CodeValidationFailed, "limit must be from 1 to 500")
+			return
+		}
+		limit = parsed
+	}
+	after := strings.TrimSpace(c.Query("after"))
+	if after != "" {
+		if _, err := contract.ParseTenantID(after); err != nil {
+			writeManagementError(c, http.StatusBadRequest, contract.CodeValidationFailed, "invalid directory cursor")
+			return
+		}
+	}
+	expected := strings.TrimSpace(c.Query("revision"))
+	var revision uint64
+	var rows []site.Descriptor
+	err := h.withWork(c.Request.Context(), func() error {
+		before, err := h.directory.CurrentDirectoryRevisionContext(c.Request.Context())
+		if err != nil {
+			return err
+		}
+		if expected != "" {
+			value, parseErr := strconv.ParseUint(expected, 10, 64)
+			if parseErr != nil || value != before {
+				return ErrManagementDirectoryChanged
+			}
+		}
+		rows, err = pager.GetDirectoryDescriptorPageContext(c.Request.Context(), "", after, uint16(limit))
+		if err != nil {
+			return err
+		}
+		afterRevision, err := h.directory.CurrentDirectoryRevisionContext(c.Request.Context())
+		if err != nil {
+			return err
+		}
+		if before != afterRevision {
+			return ErrManagementDirectoryChanged
+		}
+		revision = before
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrManagementDirectoryChanged) {
+			c.Header("Retry-After", "1")
+			writeManagementError(c, http.StatusConflict, contract.CodeConflict, "tenant directory changed; restart inventory")
+			return
+		}
+		h.writeDirectoryError(c, err)
+		return
+	}
+	for index, row := range rows {
+		if _, err := contract.ParseTenantID(row.SiteID); err != nil || len(row.Aliases) > 50 {
+			writeManagementError(c, http.StatusServiceUnavailable, contract.CodeDependencyUnavailable, "tenant directory contains invalid inventory metadata")
+			return
+		}
+		for _, alias := range row.Aliases {
+			if err := contract.ValidateTenantAlias(alias); err != nil {
+				writeManagementError(c, http.StatusServiceUnavailable, contract.CodeDependencyUnavailable, "tenant directory contains invalid inventory metadata")
+				return
+			}
+		}
+		row.DataPlaneRef = ""
+		row.RuntimeCellID = ""
+		rows[index] = row
+	}
+	next := ""
+	if len(rows) == int(limit) {
+		next = rows[len(rows)-1].SiteID
+	}
+	c.JSON(http.StatusOK, Response{Data: contract.SiteDirectoryPage{DirectoryRevision: revision, Sites: rows, NextAfter: next}})
 }
 
 // resolveDeploymentEntry returns one authoritative routing projection. The

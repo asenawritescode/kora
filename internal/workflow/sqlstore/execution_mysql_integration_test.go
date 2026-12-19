@@ -45,7 +45,11 @@ func TestMySQLExpiredWorkflowClaimCannotCommitProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer database.Close()
+	t.Cleanup(func() {
+		if database != nil {
+			_ = database.Close()
+		}
+	})
 	database.SetMaxOpenConns(4)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -111,10 +115,33 @@ func TestMySQLExpiredWorkflowClaimCannotCommitProgress(t *testing.T) {
 	change.Status = contract.InstanceRetrying
 	change.NextStep = "approve"
 	change.Failure = "temporary provider error"
+	change.ActorID = "kora-workflow-runtime"
 	wake := time.Now().UTC().Add(-time.Second)
 	change.NextWakeAt = &wake
 	if err := store.CommitStep(ctx, change); err != nil {
 		t.Fatal("first durable retry attempt:", err)
+	}
+	// Simulate an Engine process restart between attempts. The new stores must
+	// recover the scheduled retry and the original execution/idempotency state
+	// from MySQL alone.
+	if err := database.Close(); err != nil {
+		t.Fatal("close workflow database before retry restart:", err)
+	}
+	database, err = sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal("reopen workflow database after retry restart:", err)
+	}
+	database.SetMaxOpenConns(4)
+	if err := database.PingContext(ctx); err != nil {
+		t.Fatal("ping reopened workflow database:", err)
+	}
+	store, err = NewExecutionStore(database, dialect)
+	if err != nil {
+		t.Fatal("rebuild execution store after retry restart:", err)
+	}
+	instanceStore, err = NewInstanceStore(database, dialect)
+	if err != nil {
+		t.Fatal("rebuild instance store after retry restart:", err)
 	}
 	third, err := store.ClaimDue(ctx, "tenant-a", "worker-c", 1, 10*time.Second)
 	if err != nil || len(third) != 1 {
@@ -123,6 +150,9 @@ func TestMySQLExpiredWorkflowClaimCannotCommitProgress(t *testing.T) {
 	change.Claim = third[0]
 	if third[0].Attempt != 2 {
 		t.Fatalf("retry claim attempt = %d, want 2", third[0].Attempt)
+	}
+	if third[0].FirstAttemptAt.IsZero() {
+		t.Fatal("retry claim lost its original attempt timestamp across restart")
 	}
 	change.Attempt = third[0].Attempt
 	change.Status = contract.InstanceCompleted
@@ -139,7 +169,7 @@ func TestMySQLExpiredWorkflowClaimCannotCommitProgress(t *testing.T) {
 		t.Fatal("second durable attempt:", err)
 	}
 	var status string
-	var attempts, histories int
+	var attempts, histories, attributedHistory int
 	if err := database.QueryRowContext(ctx, `SELECT status FROM _kora_workflow_instance WHERE id = ?`, string(instanceID)).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +179,14 @@ func TestMySQLExpiredWorkflowClaimCannotCommitProgress(t *testing.T) {
 	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM _kora_workflow_history WHERE instance_id = ?`, string(instanceID)).Scan(&histories); err != nil {
 		t.Fatal(err)
 	}
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM _kora_workflow_history WHERE instance_id = ? AND actor_id = ?`, string(instanceID), "kora-workflow-runtime").Scan(&attributedHistory); err != nil {
+		t.Fatal("read attributed retry history:", err)
+	}
 	if status != "completed" || attempts != 2 || histories != 2 {
 		t.Fatalf("persisted state status=%s attempts=%d history=%d", status, attempts, histories)
+	}
+	if attributedHistory != 2 {
+		t.Fatalf("workflow actor attribution persisted for %d of %d attempts, want 2", attributedHistory, histories)
 	}
 	rows, err := database.QueryContext(ctx, `SELECT attempt,idempotency_key FROM _kora_workflow_attempt WHERE instance_id = ? ORDER BY attempt`, string(instanceID))
 	if err != nil {

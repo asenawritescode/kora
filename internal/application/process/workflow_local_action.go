@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/asenawritescode/kora/contract"
@@ -20,10 +21,11 @@ import (
 type WorkflowOperationBuilder func(context.Context, workflow.ActionContext, workflow.ActionInput) (kernel.Operation, error)
 
 type workflowLocalActionBinding struct {
-	input, output contract.SchemaRef
-	grant         policy.Grant
-	lease         *contract.CapabilityLease
-	build         WorkflowOperationBuilder
+	input, output           contract.SchemaRef
+	grant                   policy.Grant
+	advancesSubjectRevision bool
+	lease                   *contract.CapabilityLease
+	build                   WorkflowOperationBuilder
 }
 
 type WorkflowCapabilityLeaseAdmission interface {
@@ -66,7 +68,7 @@ func NewWorkflowLocalActionExecutor(engine *kernel.Kernel, registry *doctype.Reg
 		if !registration.RequiredGrant.Valid() {
 			return nil, fmt.Errorf("workflow local action %s@%d lacks a valid required grant", registration.Key.Name, registration.Key.Version)
 		}
-		bindings[registration.Key] = workflowLocalActionBinding{input: registration.InputSchema, output: registration.OutputSchema, grant: registration.RequiredGrant, lease: registration.LocalCapabilityLease, build: builder}
+		bindings[registration.Key] = workflowLocalActionBinding{input: registration.InputSchema, output: registration.OutputSchema, grant: registration.RequiredGrant, advancesSubjectRevision: registration.AdvancesSubjectRevision, lease: registration.LocalCapabilityLease, build: builder}
 	}
 	if len(bindings) != len(builders) {
 		return nil, fmt.Errorf("workflow local action builder set does not match registered actions")
@@ -151,10 +153,17 @@ func (e *WorkflowLocalActionExecutor) ExecuteLocal(ctx context.Context, claim wo
 		return workflow.ActionResult{}, &workflow.LocalActionFailure{Kind: workflow.LocalActionNotAppliedPermanent, Cause: contract.NewError(contract.CodeValidationFailed, "local workflow command result failed registered output schema")}
 	}
 	result := workflow.ActionResult{Schema: binding.output, Data: append([]byte(nil), commandResult.Data...)}
-	change, err := workflow.WithExecutionEvent(workflow.StepCommit{Claim: claim, ExecutionID: action.ExecutionID, Attempt: claim.Attempt,
+	change, err := workflow.WithExecutionEvent(workflow.StepCommit{Claim: claim, ActorID: action.Execution.Actor().PrincipalID, ExecutionID: action.ExecutionID, Attempt: claim.Attempt,
 		IdempotencyKey: action.IdempotencyKey, Status: contract.InstanceReady, NextStep: next, Result: result}, "step_succeeded")
 	if err != nil {
 		return workflow.ActionResult{}, newLocalActionFailure(err, workflow.LocalActionNotAppliedPermanent)
+	}
+	if binding.advancesSubjectRevision {
+		revision, parseErr := strconv.ParseUint(string(action.Subject.Revision), 10, 64)
+		if parseErr != nil || revision == 0 || revision == ^uint64(0) {
+			return workflow.ActionResult{}, &workflow.LocalActionFailure{Kind: workflow.LocalActionNotAppliedPermanent, Cause: contract.NewError(contract.CodeConflict, "workflow subject revision cannot be advanced")}
+		}
+		change.SubjectRevision = contract.Revision(strconv.FormatUint(revision+1, 10))
 	}
 	if err := e.store.CommitStepInTx(ctx, tx, change); err != nil {
 		return workflow.ActionResult{}, newLocalActionFailure(err, workflow.LocalActionNotAppliedRetryable)

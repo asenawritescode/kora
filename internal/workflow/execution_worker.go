@@ -202,7 +202,12 @@ func (w *ExecutionWorker) runClaim(ctx context.Context, claim Claim) error {
 		}
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), workerCleanupTimeout)
 		cleanupAdmittedCtx, cleanupRelease := dbaccess.AttachWorkAdmission(cleanupCtx, nil)
-		releaseErr := w.store.Release(cleanupAdmittedCtx, claim)
+		var releaseErr error
+		if failed, ok := w.store.(FailedClaimReleaser); ok {
+			releaseErr = failed.ReleaseFailed(cleanupAdmittedCtx, claim, workflowFailureHistoryDetail(handlerErr))
+		} else {
+			releaseErr = w.store.Release(cleanupAdmittedCtx, claim)
+		}
 		cleanupRelease()
 		cleanupCancel()
 		if releaseErr != nil {
@@ -211,6 +216,18 @@ func (w *ExecutionWorker) runClaim(ctx context.Context, claim Claim) error {
 		return fmt.Errorf("execute workflow claim %s/%s: %w", claim.InstanceID, claim.StepID, handlerErr)
 	}
 	return nil
+}
+
+func workflowFailureHistoryDetail(err error) string {
+	var failure *contract.Error
+	if errors.As(err, &failure) && failure != nil {
+		message := failure.Message
+		if message == "" {
+			return fmt.Sprintf("%s; retry scheduled after backoff", failure.Type)
+		}
+		return fmt.Sprintf("%s: %s; retry scheduled after backoff", failure.Type, message)
+	}
+	return "Workflow step could not commit; retry scheduled after backoff"
 }
 
 func (w *ExecutionWorker) acquire(ctx context.Context) (context.Context, func(), error) {

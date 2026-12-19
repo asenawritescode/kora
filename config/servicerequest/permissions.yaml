@@ -1,0 +1,33 @@
+- doctype: Service Request
+  role: Requester
+  read: true
+  if_owner: true
+  create: true
+- doctype: Workflow Definition
+  role: Requester
+  read: true
+- doctype: Workflow Instance
+  role: Requester
+  create: true
+- doctype: Service Request
+  role: Service Agent
+  read: true
+  write: true
+- doctype: Service Request
+  role: Service Manager
+  read: true
+  write: true
+  create: true
+  submit: true
+- doctype: Request Item
+  role: Requester
+  read: true
+  write: true
+- doctype: Request Item
+  role: Service Agent
+  read: true
+  write: true
+- doctype: Request Item
+  role: Service Manager
+  read: true
+  write: true

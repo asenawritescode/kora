@@ -485,6 +485,44 @@ func TestToSExpr_RoundTripQueriesAndPrintFormats(t *testing.T) {
 	}
 }
 
+func TestToSExpr_RoundTripWorkflowDefinitions(t *testing.T) {
+	snapshot := &ConfigSnapshot{WorkflowDefinitions: []contract.WorkflowDefinition{{
+		ID: "request-close", Version: 2, Entry: "finish",
+		Trigger: &contract.RecordTrigger{Kind: "record.updated", Table: "Service Request", WatchedFields: []string{"status"}},
+		Steps:   []contract.StepDefinition{{ID: "finish", Kind: contract.StepEnd, End: &contract.EndSpec{Outcome: "closed"}}},
+	}}}
+	encoded := ToSExpr(snapshot)
+	parsed, err := FromSExpr(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.WorkflowDefinitions) != 1 {
+		t.Fatalf("workflow definitions after round-trip = %#v", parsed.WorkflowDefinitions)
+	}
+	got := parsed.WorkflowDefinitions[0]
+	if got.ID != "request-close" || got.Version != 2 || got.Trigger == nil || got.Trigger.Table != "Service Request" || len(got.Trigger.WatchedFields) != 1 || got.Trigger.WatchedFields[0] != "status" || got.Steps[0].End.Outcome != "closed" {
+		t.Fatalf("workflow definition changed during round-trip: %#v", got)
+	}
+	if ToSExpr(parsed) != encoded {
+		t.Fatal("workflow snapshot serialization is not canonical after round-trip")
+	}
+	legacy, err := FromSExpr("(config (doctypes) (roles) (permissions))")
+	if err != nil || len(legacy.WorkflowDefinitions) != 0 {
+		t.Fatalf("legacy snapshot compatibility: definitions=%#v err=%v", legacy.WorkflowDefinitions, err)
+	}
+}
+
+func TestConfigSnapshotRoundTripsCompleteAccessConfigurationMarker(t *testing.T) {
+	want := &ConfigSnapshot{AccessConfigPresent: true, Roles: []*Role{{Name: "Manager"}}, Permissions: []*Permission{{Role: "Manager", Doctype: "Service Request", Read: true}}}
+	got, err := FromSExpr(ToSExpr(want))
+	if err != nil {
+		t.Fatal("FromSExpr:", err)
+	}
+	if !got.AccessConfigPresent || len(got.Roles) != 1 || len(got.Permissions) != 1 {
+		t.Fatalf("access config round trip = %#v", got)
+	}
+}
+
 func TestToSExpr_DocTypeOwnershipRoundTrip(t *testing.T) {
 	want := &DocType{
 		Name: "Sale", ResourceName: "sale", BusinessResourceType: "sale", BusinessIdentityField: "register",

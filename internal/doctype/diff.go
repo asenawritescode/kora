@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/asenawritescode/kora/contract"
 )
 
 // ChangeType categorizes a config change.
@@ -376,6 +378,7 @@ func DiffFullSnapshots(old, new *ConfigSnapshot) *ConfigDiffFull {
 
 	// Compare Views by name.
 	result.SectionChanges = append(result.SectionChanges, diffNamedSection("views", old.Views, new.Views, func(v *View) string { return v.Name })...)
+	result.SectionChanges = append(result.SectionChanges, diffWorkflowDefinitions(old.WorkflowDefinitions, new.WorkflowDefinitions)...)
 
 	sort.Slice(result.SectionChanges, func(i, j int) bool {
 		left, right := result.SectionChanges[i], result.SectionChanges[j]
@@ -389,6 +392,32 @@ func DiffFullSnapshots(old, new *ConfigSnapshot) *ConfigDiffFull {
 	})
 
 	return result
+}
+
+func diffWorkflowDefinitions(old, next []contract.WorkflowDefinition) []SectionChange {
+	oldByID := make(map[string]contract.WorkflowDefinition, len(old))
+	newByID := make(map[string]contract.WorkflowDefinition, len(next))
+	for _, definition := range old {
+		oldByID[string(definition.ID)] = definition
+	}
+	for _, definition := range next {
+		newByID[string(definition.ID)] = definition
+	}
+	changes := make([]SectionChange, 0)
+	for id, definition := range newByID {
+		previous, exists := oldByID[id]
+		if !exists {
+			changes = append(changes, SectionChange{Section: "workflow_definitions", Change: "added", Name: id, Details: fmt.Sprintf("Workflow definition %q added", id)})
+		} else if !reflect.DeepEqual(previous, definition) {
+			changes = append(changes, SectionChange{Section: "workflow_definitions", Change: "modified", Name: id, Details: fmt.Sprintf("Workflow definition %q updated", id)})
+		}
+	}
+	for id := range oldByID {
+		if _, exists := newByID[id]; !exists {
+			changes = append(changes, SectionChange{Section: "workflow_definitions", Change: "removed", Name: id, Details: fmt.Sprintf("Workflow definition %q removed", id)})
+		}
+	}
+	return changes
 }
 
 func diffNamedSection[T any](section string, old, next []*T, nameOf func(*T) string) []SectionChange {

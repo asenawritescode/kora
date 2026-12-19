@@ -20,6 +20,22 @@ import (
 // AdminRole is the role name that bypasses all permission checks. Defaults to AdminRole.
 var AdminRole = "Administrator"
 
+// Engine-managed workflow resources are permission targets exposed by Engine
+// APIs; they are not tenant-authored DocTypes or live schema tables.
+const (
+	WorkflowDefinitionPermissionResource = "Workflow Definition"
+	WorkflowInstancePermissionResource   = "Workflow Instance"
+)
+
+func IsEngineManagedPermissionResource(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case strings.ToLower(WorkflowDefinitionPermissionResource), strings.ToLower(WorkflowInstancePermissionResource):
+		return true
+	default:
+		return false
+	}
+}
+
 // SetAdminRole sets the admin role name from config.
 func SetAdminRole(role string) { AdminRole = role }
 

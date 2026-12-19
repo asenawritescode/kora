@@ -231,6 +231,9 @@ type WorkflowHistoryEntry struct {
 	Kind string `json:"kind"`
 	//contract:maxLength=80
 	Status string `json:"status"`
+	// ActorID identifies the human or service principal recorded for this event.
+	//contract:maxLength=160
+	ActorID string `json:"actor_id,omitempty"`
 	//contract:maxBytes=8192
 	Detail    string    `json:"detail,omitempty"`
 	CreatedAt time.Time `json:"created_at"`

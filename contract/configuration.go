@@ -203,6 +203,10 @@ type ConfigurationDraftV2 struct {
 	CreatedBy string `json:"created_by,omitempty"`
 	//contract:json
 	DocTypes []json.RawMessage `json:"doctypes"`
+	// UpdatedDocTypes are explicit schema edits reviewed against the current
+	// tenant registry. They remain inactive until config activation.
+	//contract:json
+	UpdatedDocTypes []json.RawMessage `json:"updated_doctypes,omitempty"`
 	//contract:json
 	Roles []json.RawMessage `json:"roles,omitempty"`
 	//contract:json

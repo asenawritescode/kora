@@ -49,7 +49,7 @@ func TestResumeDueTimedWaitCommitsTimeoutTransitionAndEventTogether(t *testing.T
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM _kora_workflow_subscription WHERE tenant_id=? AND instance_id=? AND step_id=?")).
 		WithArgs("tenant-a", "instance-1", "pause").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO _kora_workflow_history .*VALUES ").
-		WithArgs("tenant-a", "instance-1", uint64(3), "pause", "timeout", "expired").WillReturnResult(sqlmock.NewResult(0, 1))
+		WithArgs("tenant-a", "instance-1", uint64(3), "pause", "timeout", "kora-workflow-runtime", "expired").WillReturnResult(sqlmock.NewResult(0, 1))
 	expectWorkflowSourceSequence(mock, "tenant-a", 1)
 	mock.ExpectExec("INSERT INTO _kora_outbox .*VALUES ").
 		WithArgs(sqlmock.AnyArg(), "tenant-a", int64(1), "kora.workflow.timeout", contract.CurrentVersion, "workflow_instance", "instance-1", sqlmock.AnyArg(), "pending", 0, databaseNow).WillReturnResult(sqlmock.NewResult(0, 1))

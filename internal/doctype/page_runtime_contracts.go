@@ -240,7 +240,9 @@ var publishedPageComponentContracts = map[string]PageComponentContract{
 		"category_label_field": {Kind: "field", FieldTypes: []string{"*"}, ResourceRole: "categories", RequiredWhenResourceRole: "categories"},
 	}),
 	"tender_panel": publishedComponent("tender_panel", nil, map[string]PageBindingContract{
-		"submit_operation_ref": {Kind: "operation", Required: true}, "methods": literalBinding(false), "quick_cash": literalBinding(false),
+		"submit_operation_ref":        {Kind: "operation", Required: true},
+		"begin_payment_operation_ref": {Kind: "operation"}, "settle_payment_operation_ref": {Kind: "operation"},
+		"methods": literalBinding(false), "quick_cash": literalBinding(false),
 	}),
 }
 

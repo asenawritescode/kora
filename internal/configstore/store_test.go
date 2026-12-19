@@ -75,6 +75,121 @@ func TestLoadActiveSnapshotLoadsScheduledDefinitionsOnlyFromActiveVersion(t *tes
 	}
 }
 
+func TestBuildDraftSnapshotWithChangesOnlyDraftAndKeepsBaseLineage(t *testing.T) {
+	database, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal("sqlmock:", err)
+	}
+	defer database.Close()
+	store := newStore(database)
+	base := doctype.ToSExpr(&doctype.ConfigSnapshot{Roles: []*doctype.Role{{Name: "Administrator"}}, AccessConfigPresent: true})
+	mock.ExpectQuery(`SELECT id, config, status, COALESCE\(base_version_id, ''\) FROM _kora_config_version`).WithArgs("tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).AddRow("draft-4", base, "Draft", "active-3"))
+
+	snapshot, baseID, err := store.BuildDraftSnapshotWith(doctype.NewRegistry(), "tenant-a", func(snapshot *doctype.ConfigSnapshot) error {
+		snapshot.Roles = append(snapshot.Roles, &doctype.Role{Name: "Manager"})
+		return nil
+	})
+	if err != nil {
+		t.Fatal("BuildDraftSnapshotWith:", err)
+	}
+	if baseID != "active-3" || len(snapshot.Roles) != 2 || snapshot.Roles[1].Name != "Manager" {
+		t.Fatalf("draft snapshot/base = (%q, %#v), want draft changes anchored to active-3", baseID, snapshot.Roles)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal("unmet SQL expectation:", err)
+	}
+}
+
+func TestEnsureSnapshotAccessConfigurationHydratesLegacySnapshot(t *testing.T) {
+	database, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal("sqlmock:", err)
+	}
+	defer database.Close()
+	store := newStore(database)
+	mock.ExpectQuery("SELECT name, workspace_access, description FROM _kora_role").WithArgs("tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{"name", "workspace_access", "description"}).AddRow("Administrator", 1, "Built-in administrator"))
+	mock.ExpectQuery("SELECT doctype, role, can_read, can_write, can_create, can_delete,").WithArgs("tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{"doctype", "role", "can_read", "can_write", "can_create", "can_delete", "can_submit", "can_cancel", "can_amend", "can_export", "can_import", "can_report", "if_owner", "if_assigned", "scope_json"}).AddRow("Task", "Administrator", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, "[]", "{}"))
+
+	snapshot := &doctype.ConfigSnapshot{DocTypes: []*doctype.DocType{{Name: "Task"}}}
+	if err := store.EnsureSnapshotAccessConfiguration(snapshot, "tenant-a"); err != nil {
+		t.Fatal("EnsureSnapshotAccessConfiguration:", err)
+	}
+	if !snapshot.AccessConfigPresent || len(snapshot.Roles) != 1 || snapshot.Roles[0].Name != "Administrator" || len(snapshot.Permissions) != 1 || !snapshot.Permissions[0].Read {
+		t.Fatalf("legacy access configuration was not hydrated: %#v", snapshot)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal("unmet SQL expectations:", err)
+	}
+}
+
+func TestCollectSnapshotCarriesActiveWorkflowDefinitionsForward(t *testing.T) {
+	database, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal("sqlmock:", err)
+	}
+	defer database.Close()
+	store := newStore(database)
+	empty := func(columns ...string) *sqlmock.Rows { return sqlmock.NewRows(columns) }
+	mock.ExpectQuery("SELECT name, workspace_access, description FROM _kora_role").WithArgs("tenant-a").
+		WillReturnRows(empty("name", "workspace_access", "description"))
+	mock.ExpectQuery("SELECT doctype, role, can_read, can_write, can_create, can_delete,").WithArgs("tenant-a").
+		WillReturnRows(empty("doctype", "role", "can_read", "can_write", "can_create", "can_delete", "can_submit", "can_cancel", "can_amend", "can_export", "can_import", "can_report", "if_owner", "if_assigned", "scope_json"))
+	mock.ExpectQuery("SELECT name, label, type, doctype, field_name, link_field, group_by_field FROM _kora_analytics_metric").WithArgs("tenant-a").
+		WillReturnRows(empty("name", "label", "type", "doctype", "field_name", "link_field", "group_by_field"))
+	mock.ExpectQuery("SELECT name, script_type, doctype, event, method_path, schedule,").WithArgs(true, "tenant-a").
+		WillReturnRows(empty("name", "script_type", "doctype", "event", "method_path", "schedule", "priority", "is_active", "run_as", "timeout_ms", "script"))
+	mock.ExpectQuery("SELECT name, route, type, layout, label, module, source_doctype,").WithArgs("tenant-a").
+		WillReturnRows(empty("name", "route", "type", "layout", "label", "module", "source_doctype", "public_enabled", "public_components", "public_allow_mutations", "config_json"))
+	config := doctype.ToSExpr(&doctype.ConfigSnapshot{WorkflowDefinitions: []contract.WorkflowDefinition{{ID: "urgent-approval", Version: 1, Entry: "start", Steps: []contract.StepDefinition{{ID: "start", Kind: contract.StepEnd, End: &contract.EndSpec{Outcome: "done"}}}}}})
+	mock.ExpectQuery("SELECT config FROM _kora_config_version").WithArgs("tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{"config"}).AddRow(config))
+
+	snapshot, err := store.CollectSnapshot(doctype.NewRegistry(), "tenant-a")
+	if err != nil {
+		t.Fatal("CollectSnapshot:", err)
+	}
+	if len(snapshot.WorkflowDefinitions) != 1 || snapshot.WorkflowDefinitions[0].ID != "urgent-approval" {
+		t.Fatalf("workflow definitions = %#v, want active definition carried forward", snapshot.WorkflowDefinitions)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal("unmet SQL expectation:", err)
+	}
+}
+
+func TestActivateSnapshotReplacesTenantAccessConfiguration(t *testing.T) {
+	database, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal("sqlmock:", err)
+	}
+	defer database.Close()
+	store := newStore(database)
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE _kora_auth_revision SET policy_revision = policy_revision \+ 1 WHERE id = 1`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE _kora_config_revision SET revision = revision \+ 1 WHERE id = 1 AND revision <`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM _kora_permission WHERE site = \?`).WithArgs("tenant-a").WillReturnResult(sqlmock.NewResult(0, 3))
+	mock.ExpectExec(`DELETE FROM _kora_role WHERE site = \?`).WithArgs("tenant-a").WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectExec(`INSERT INTO _kora_role`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatal("begin:", err)
+	}
+	snapshot := &doctype.ConfigSnapshot{AccessConfigPresent: true, Roles: []*doctype.Role{{Name: doctype.AdminRole}}}
+	if err := store.ActivateSnapshot(tx, snapshot, "tenant-a", &koraDB.MySQLDialect{}); err != nil {
+		t.Fatal("ActivateSnapshot:", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal("commit:", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal("unmet SQL expectation:", err)
+	}
+}
+
 func TestLoadAllFieldsRebindsPostgresPlaceholders(t *testing.T) {
 	database, mock, err := sqlmock.New()
 	if err != nil {
@@ -416,10 +531,10 @@ func TestLoadDraftHeadSnapshot_PrefersLatestDraft(t *testing.T) {
 	defer db.Close()
 
 	s := newStore(db)
-	rows := sqlmock.NewRows([]string{"id", "config"}).
-		AddRow("cv-test-3", `{"doctypes":[{"name":"Invoice","module":"Accounts","fields":[{"fieldname":"total","fieldtype":"Currency"}]}]}`)
+	rows := sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).
+		AddRow("cv-test-3", `{"doctypes":[{"name":"Invoice","module":"Accounts","fields":[{"fieldname":"total","fieldtype":"Currency"}]}]}`, "Draft", "cv-active-2")
 
-	mock.ExpectQuery("SELECT id, config FROM _kora_config_version").
+	mock.ExpectQuery(`SELECT id, config, status, COALESCE\(base_version_id, ''\) FROM _kora_config_version`).
 		WithArgs("test").
 		WillReturnRows(rows)
 
@@ -432,6 +547,30 @@ func TestLoadDraftHeadSnapshot_PrefersLatestDraft(t *testing.T) {
 	}
 	if len(snapshot.DocTypes) != 1 || snapshot.DocTypes[0].Name != "Invoice" {
 		t.Fatalf("unexpected snapshot doctypes: %+v", snapshot.DocTypes)
+	}
+}
+
+func TestLoadDraftHeadSnapshotAndBaseUsesDraftLineageAndActiveHead(t *testing.T) {
+	database, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal("sqlmock:", err)
+	}
+	defer database.Close()
+	store := newStore(database)
+	config := doctype.ToSExpr(&doctype.ConfigSnapshot{})
+	query := `SELECT id, config, status, COALESCE\(base_version_id, ''\) FROM _kora_config_version`
+	mock.ExpectQuery(query).WithArgs("tenant-a").WillReturnRows(sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).AddRow("draft-5", config, "Draft", "active-4"))
+	_, headID, baseID, err := store.LoadDraftHeadSnapshotAndBase("tenant-a")
+	if err != nil || headID != "draft-5" || baseID != "active-4" {
+		t.Fatalf("draft head/lineage=(%q,%q) err=%v; want draft-5/active-4", headID, baseID, err)
+	}
+	mock.ExpectQuery(query).WithArgs("tenant-a").WillReturnRows(sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).AddRow("active-7", config, "Active", "active-4"))
+	_, headID, baseID, err = store.LoadDraftHeadSnapshotAndBase("tenant-a")
+	if err != nil || headID != "active-7" || baseID != "active-7" {
+		t.Fatalf("active head/lineage=(%q,%q) err=%v; want active-7/active-7", headID, baseID, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal("unmet SQL expectations:", err)
 	}
 }
 

@@ -29,6 +29,7 @@ require:
       reference: $item.reference
       amount: $item.amount
       currency: $input.currency
+      settles_at_till: [Cash]
   - exists:
       record: Till Session
       where:

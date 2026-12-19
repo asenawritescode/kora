@@ -1,0 +1,69 @@
+{
+  "id": "service-request-triage",
+  "version": 1,
+  "entry": "urgent_check",
+  "trigger": {"kind": "record.created", "table": "Service Request"},
+  "steps": [
+    {
+      "id": "urgent_check", "kind": "condition",
+      "condition": {
+        "field": {"field": "priority", "operator": "equals", "value": "Urgent"},
+        "if_true": "manager_approval", "if_false": "start_regular_work"
+      }
+    },
+    {
+      "id": "manager_approval", "kind": "human",
+      "human": {
+        "request": {
+          "kind": "approval", "subject": "instance_subject",
+          "title": "Approve urgent service request",
+          "message": "Review this request and approve the work or reject it.",
+          "policy_id": "service-request-urgent-approval-v1",
+          "due_after_seconds": 86400
+        },
+        "outcomes": {"approve": "agent_assignment", "reject": "rejected", "return_for_changes": "rejected"},
+        "on_expired": "reject_expired", "on_cancelled": "cancelled", "on_stale": "stale"
+      }
+    },
+    {
+      "id": "start_regular_work", "kind": "action",
+      "action": {"name": "record.update_status", "version": 1, "input_schema": "kora.record.update_status", "input": {"state_field":"status","initial_state":"Submitted","transition_action":"Start Work","from":"Submitted","to":"In Progress"}, "next": "agent_assignment"}
+    },
+    {
+      "id": "agent_assignment", "kind": "human",
+      "human": {
+        "request": {
+          "kind": "task", "subject": "instance_subject",
+          "title": "Work on service request",
+          "message": "Take ownership of this request and complete the requested work.",
+          "assignment": {"mode": "any", "assignees": [{"kind": "role", "id": "Service Agent"}]},
+          "due_after_seconds": 172800
+        },
+        "outcomes": {"complete": "mark_completed", "return_for_changes": "mark_waiting"},
+        "on_expired": "expired", "on_cancelled": "cancelled", "on_stale": "stale"
+      }
+    },
+    {
+      "id": "mark_completed", "kind": "action",
+      "action": {"name": "record.update_status", "version": 1, "input_schema": "kora.record.update_status", "input": {"state_field":"status","initial_state":"Submitted","transition_action":"Complete Work","from":"In Progress","to":"Completed"}, "next": "close_request"}
+    },
+    {
+      "id": "close_request", "kind": "action",
+      "action": {"name": "record.update_status", "version": 1, "input_schema": "kora.record.update_status", "input": {"state_field":"status","initial_state":"Submitted","transition_action":"Close Request","from":"Completed","to":"Closed"}, "next": "closed"}
+    },
+    {
+      "id": "mark_waiting", "kind": "action",
+      "action": {"name": "record.update_status", "version": 1, "input_schema": "kora.record.update_status", "input": {"state_field":"status","initial_state":"Submitted","transition_action":"Wait for More Information","from":"In Progress","to":"Waiting"}, "next": "waiting"}
+    },
+    {
+      "id": "reject_expired", "kind": "action",
+      "action": {"name": "record.update_status", "version": 1, "input_schema": "kora.record.update_status", "input": {"state_field":"status","initial_state":"Submitted","transition_action":"Return to Queue","from":"Submitted","to":"Waiting"}, "next": "rejected"}
+    },
+    {"id":"closed","kind":"end","end":{"outcome":"closed"}},
+    {"id":"waiting","kind":"end","end":{"outcome":"waiting"}},
+    {"id":"rejected","kind":"end","end":{"outcome":"rejected"}},
+    {"id":"expired","kind":"end","end":{"outcome":"expired"}},
+    {"id":"cancelled","kind":"end","end":{"outcome":"cancelled"}},
+    {"id":"stale","kind":"end","end":{"outcome":"stale"}}
+  ]
+}

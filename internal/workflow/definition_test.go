@@ -212,3 +212,29 @@ func TestValidateDefinitionChecksOwnerModuleID(t *testing.T) {
 		}
 	}
 }
+
+func TestCandidateDefinitionValidatorAcceptsMetadataWithoutExecutableAdapter(t *testing.T) {
+	registration := ActionRegistration{
+		Key: ActionKey{Name: "invoice.approve", Version: 1}, Class: ActionExternal,
+		InputSchema: contract.SchemaRef{ID: "input", Version: 1}, OutputSchema: contract.SchemaRef{ID: "output", Version: 1},
+		RequiredGrant: testActionGrant(),
+	}
+	catalog, err := NewActionDefinitionCatalog([]ActionRegistration{registration})
+	if err != nil {
+		t.Fatal("construct metadata-only action catalog:", err)
+	}
+	validator, err := NewCandidateDefinitionValidator(catalog, testSchemas{}, testWaits{})
+	if err != nil {
+		t.Fatal("construct candidate workflow validator:", err)
+	}
+	result := validator.ValidateCandidateWithRecordSchemas(validTestDefinition(), nil)
+	if !result.Valid {
+		t.Fatalf("valid registered Go action definition rejected: %+v", result.Issues)
+	}
+	if _, err := NewActionDefinitionCatalog([]ActionRegistration{{
+		Key: registration.Key, Class: registration.Class, InputSchema: registration.InputSchema,
+		OutputSchema: registration.OutputSchema,
+	}}); err == nil {
+		t.Fatal("metadata catalog accepted an action without its explicit permission grant")
+	}
+}

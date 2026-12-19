@@ -37,7 +37,7 @@ func (s *ExecutionStore) ResumeTerminalHumanWaits(ctx context.Context, tenant co
 		return 0, fmt.Errorf("begin human wait recovery: %w", err)
 	}
 	defer tx.Rollback()
-	query := `SELECT i.id,i.current_step,i.revision,i.definition_id,i.definition_version,r.id,r.status,r.outcome,r.revision FROM _kora_workflow_instance i JOIN _kora_request r ON r.tenant_id=i.tenant_id AND r.source_instance_id=i.id AND r.source_step_id=i.current_step WHERE i.tenant_id=? AND i.status='waiting' AND r.status IN ('resolved','expired','cancelled','stale') ORDER BY r.updated_at,i.id LIMIT ?`
+	query := `SELECT i.id,i.current_step,i.revision,i.definition_id,i.definition_version,r.id,r.status,r.outcome,r.revision,(SELECT actor_id FROM _kora_request_history rh WHERE rh.tenant_id=r.tenant_id AND rh.request_id=r.id ORDER BY rh.sequence DESC LIMIT 1) FROM _kora_workflow_instance i JOIN _kora_request r ON r.tenant_id=i.tenant_id AND r.source_instance_id=i.id AND r.source_step_id=i.current_step WHERE i.tenant_id=? AND i.status='waiting' AND r.status IN ('resolved','expired','cancelled','stale') ORDER BY r.updated_at,i.id LIMIT ?`
 	if s.dialect.DriverName() == "mysql" {
 		query += " FOR UPDATE SKIP LOCKED"
 	} else if s.dialect.DriverName() == "postgres" {
@@ -52,11 +52,12 @@ func (s *ExecutionStore) ResumeTerminalHumanWaits(ctx context.Context, tenant co
 		instanceRevision, definitionVersion, requestRevision int64
 		requestStatus                                        string
 		outcome                                              sql.NullString
+		actorID                                              sql.NullString
 	}
 	items := make([]candidate, 0, limit)
 	for rows.Next() {
 		var item candidate
-		if err := rows.Scan(&item.instanceID, &item.stepID, &item.instanceRevision, &item.definitionID, &item.definitionVersion, &item.requestID, &item.requestStatus, &item.outcome, &item.requestRevision); err != nil {
+		if err := rows.Scan(&item.instanceID, &item.stepID, &item.instanceRevision, &item.definitionID, &item.definitionVersion, &item.requestID, &item.requestStatus, &item.outcome, &item.requestRevision, &item.actorID); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("scan terminal human wait: %w", err)
 		}
@@ -125,7 +126,7 @@ func (s *ExecutionStore) ResumeTerminalHumanWaits(ctx context.Context, tenant co
 			RequestStatus   string `json:"request_status"`
 			RequestRevision int64  `json:"request_revision"`
 		}{item.requestID, item.requestStatus, item.requestRevision})
-		if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id,instance_id,sequence,step_id,kind,status,actor_id,detail,created_at) VALUES (?,?,?,?,?,'ready',NULL,?,`+stamp+`)`), string(tenant), item.instanceID, sequence, item.stepID, "human_request_resolved", string(detail)); err != nil {
+		if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id,instance_id,sequence,step_id,kind,status,actor_id,detail,created_at) VALUES (?,?,?,?,?,'ready',?,?,`+stamp+`)`), string(tenant), item.instanceID, sequence, item.stepID, "human_request_resolved", nullableActorID(item.actorID.String), string(detail)); err != nil {
 			return 0, fmt.Errorf("record human wait resolution: %w", err)
 		}
 		data, err := json.Marshal(contract.WorkflowEventData{InstanceID: contract.InstanceID(item.instanceID), Revision: contract.Revision(fmt.Sprint(item.instanceRevision + 1)), ChangeKind: "human_request_resolved"})

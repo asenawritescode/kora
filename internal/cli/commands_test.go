@@ -61,6 +61,10 @@ func TestMigrateCommand_Exists(t *testing.T) {
 	if allFlag == nil {
 		t.Error("migrate command missing --all flag")
 	}
+	checkFlag := cmd.Flags().Lookup("check")
+	if checkFlag == nil {
+		t.Error("migrate command missing --check flag")
+	}
 }
 
 func TestSiteDirectoryMigrationCommand_Exists(t *testing.T) {

@@ -13,12 +13,14 @@ import (
 )
 
 type workerTestStore struct {
-	claims      []Claim
-	claimLimit  uint16
-	claimCalls  atomic.Int32
-	renewCalls  atomic.Int32
-	releaseCall atomic.Int32
-	renewErr    error
+	claims              []Claim
+	claimLimit          uint16
+	claimCalls          atomic.Int32
+	renewCalls          atomic.Int32
+	releaseCall         atomic.Int32
+	failedReleaseCall   atomic.Int32
+	failedReleaseDetail string
+	renewErr            error
 }
 
 type workflowWorkAdmission struct {
@@ -57,6 +59,11 @@ func (*workerTestStore) CommitStep(context.Context, StepCommit) error { return n
 func (s *workerTestStore) Release(context.Context, Claim) error {
 	s.releaseCall.Add(1)
 	return nil
+}
+func (s *workerTestStore) ReleaseFailed(ctx context.Context, claim Claim, detail string) error {
+	s.failedReleaseCall.Add(1)
+	s.failedReleaseDetail = detail
+	return s.Release(ctx, claim)
 }
 
 func validWorkerConfig() ExecutionWorkerConfig {
@@ -212,5 +219,24 @@ func TestExecutionWorkerRenewalFailureCancelsAndJoinsHandler(t *testing.T) {
 	}
 	if store.renewCalls.Load() == 0 || store.releaseCall.Load() != 1 {
 		t.Fatalf("renew/release calls=%d/%d", store.renewCalls.Load(), store.releaseCall.Load())
+	}
+}
+
+func TestExecutionWorkerSchedulesFailedClaimThroughDurableStore(t *testing.T) {
+	store := &workerTestStore{claims: []Claim{{InstanceID: "instance-1", StepID: "approve"}}}
+	worker, err := NewExecutionWorker(store, ClaimHandlerFunc(func(context.Context, Claim) error {
+		return contract.NewError(contract.CodePermissionDenied, "no eligible approver")
+	}), validWorkerConfig(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.RunOnce(context.Background()); err == nil {
+		t.Fatal("RunOnce hid a failed workflow step")
+	}
+	if store.failedReleaseCall.Load() != 1 || store.releaseCall.Load() != 1 {
+		t.Fatalf("failed claim release calls=%d/%d, want one durable retry release", store.failedReleaseCall.Load(), store.releaseCall.Load())
+	}
+	if store.failedReleaseDetail != "PERMISSION_DENIED: no eligible approver; retry scheduled after backoff" {
+		t.Fatalf("retry history detail=%q", store.failedReleaseDetail)
 	}
 }

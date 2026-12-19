@@ -1,0 +1,24 @@
+{
+  "id": "service-request-status-notifications",
+  "version": 1,
+  "entry": "notify_requester",
+  "trigger": {"kind": "record.updated", "table": "Service Request", "watched_fields": ["status"]},
+  "steps": [
+    {
+      "id": "notify_requester", "kind": "action",
+      "action": {
+        "name": "notification.send", "version": 1,
+        "input_schema": "kora.notification.send",
+        "input": {
+          "channel": "in_app",
+          "recipient_fields": ["requester"],
+          "state_field": "status",
+          "subject": "Service request status changed",
+          "message": "Your service request status has changed."
+        },
+        "next": "complete"
+      }
+    },
+    {"id": "complete", "kind": "end", "end": {"outcome": "notified"}}
+  ]
+}

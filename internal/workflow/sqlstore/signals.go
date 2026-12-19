@@ -411,7 +411,7 @@ func (s *ExecutionStore) applySignalPairTx(ctx context.Context, tx *sql.Tx, tena
 			if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `DELETE FROM _kora_workflow_subscription WHERE tenant_id=? AND instance_id=? AND step_id=?`), string(tenant), pair.instanceID, pair.stepID); err != nil {
 				return false, fmt.Errorf("delete consumed workflow subscription: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id,instance_id,sequence,step_id,kind,status,actor_id,detail,created_at) VALUES (?,?,?,?,'signal','ready',NULL,?,`+stamp+`)`), string(tenant), pair.instanceID, sequence, pair.stepID, pair.eventID); err != nil {
+			if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id,instance_id,sequence,step_id,kind,status,actor_id,detail,created_at) VALUES (?,?,?,?,'signal','ready',?,?,`+stamp+`)`), string(tenant), pair.instanceID, sequence, pair.stepID, nullableActorID(envelope.Actor.PrincipalID), pair.eventID); err != nil {
 				return false, fmt.Errorf("record workflow signal transition: %w", err)
 			}
 			data, err := json.Marshal(contract.WorkflowEventData{InstanceID: contract.InstanceID(pair.instanceID), Revision: contract.Revision(fmt.Sprint(pair.revision + 1)), ChangeKind: "advanced"})

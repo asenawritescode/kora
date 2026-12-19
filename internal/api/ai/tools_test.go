@@ -714,21 +714,22 @@ func TestExecuteSingleToolUpdateDoctypeDraftExecutesAfterApproval(t *testing.T) 
 			{Fieldname: "title", Fieldtype: "Data", Label: "Title"},
 		},
 	})
+	activeConfig := doctype.ToSExpr(&doctype.ConfigSnapshot{Roles: []*doctype.Role{{Name: doctype.AdminRole}}, AccessConfigPresent: true})
 
 	mock.ExpectQuery(`SELECT COUNT\(1\)[\s\S]*FROM _kora_ai_approval[\s\S]*state = 'granted'[\s\S]*target_fingerprint = \?`).
 		WithArgs("site-a", "run-1", "update_doctype_draft", sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectQuery(`SELECT id, config FROM _kora_config_version[\s\S]*status IN \('Draft', 'Active'\)[\s\S]*LIMIT 1`).
+	mock.ExpectQuery(`SELECT id, config, status, COALESCE\(base_version_id, ''\) FROM _kora_config_version[\s\S]*status IN \('Draft', 'Active'\)[\s\S]*LIMIT 1`).
 		WithArgs("site-a").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "config"}).
-			AddRow("cv-base-1", `{"doctypes":[]}`))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).
+			AddRow("cv-base-1", activeConfig, "Active", ""))
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT COALESCE\(MAX\(version\), 0\) FROM _kora_config_version WHERE site = \?`).
 		WithArgs("site-a").
 		WillReturnRows(sqlmock.NewRows([]string{"max"}).AddRow(0))
 	mock.ExpectQuery(`SELECT config, version FROM _kora_config_version WHERE site = \? AND id = \?`).
 		WithArgs("site-a", "cv-base-1").
-		WillReturnRows(sqlmock.NewRows([]string{"config", "version"}).AddRow(`{"doctypes":[]}`, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"config", "version"}).AddRow(activeConfig, 1))
 	mock.ExpectExec(`INSERT INTO _kora_config_version`).
 		WithArgs(
 			sqlmock.AnyArg(), "site-a", 1, "alice", "Updated Task via AI (Draft)",

@@ -16,11 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asenawritescode/kora/contract"
 	"github.com/asenawritescode/kora/internal/configstore"
 	kdb "github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/doctype"
 	"github.com/asenawritescode/kora/internal/orm"
+	"github.com/asenawritescode/kora/internal/policy"
 	"github.com/asenawritescode/kora/internal/site"
+	"github.com/asenawritescode/kora/internal/workflow"
+	workflowsql "github.com/asenawritescode/kora/internal/workflow/sqlstore"
 	"github.com/gin-gonic/gin"
 	"github.com/go-sql-driver/mysql"
 )
@@ -329,6 +333,163 @@ func TestMySQLConfigActivationJournalRetry(t *testing.T) {
 	if staleRoleCount != 0 {
 		t.Fatal("stale MySQL activation persisted a role")
 	}
+}
+
+func TestMySQLConfigActivationPublishesWorkflowDefinitionsAndRecovers(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("KORA_CONFIG_DISPOSABLE_MYSQL_DSN"))
+	if dsn == "" {
+		t.Skip("set KORA_CONFIG_DISPOSABLE_MYSQL_DSN to a disposable loopback MySQL service")
+	}
+	if !strings.Contains(dsn, "tcp(127.0.0.1:") && !strings.Contains(dsn, "tcp(localhost:") {
+		t.Fatal("refusing non-loopback MySQL DSN for destructive integration test")
+	}
+	rootConfig, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal("parse disposable MySQL DSN:", err)
+	}
+	rootConfig.DBName = ""
+	root, err := sql.Open("mysql", rootConfig.FormatDSN())
+	if err != nil {
+		t.Fatal("open disposable MySQL service:", err)
+	}
+	if err := root.Ping(); err != nil {
+		root.Close()
+		t.Fatal("ping disposable MySQL service:", err)
+	}
+	databaseName := fmt.Sprintf("kora_workflow_activation_%d", time.Now().UnixNano()%1_000_000_000)
+	if _, err := root.Exec("CREATE DATABASE `" + databaseName + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); err != nil {
+		root.Close()
+		t.Fatal("create isolated database:", err)
+	}
+	t.Cleanup(func() {
+		_, _ = root.Exec("DROP DATABASE IF EXISTS `" + databaseName + "`")
+		_ = root.Close()
+	})
+	tenantConfig := *rootConfig
+	tenantConfig.DBName = databaseName
+	database, err := sql.Open("mysql", tenantConfig.FormatDSN())
+	if err != nil {
+		t.Fatal("open isolated activation database:", err)
+	}
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	dialect := kdb.Resolve("mysql")
+	if err := site.BootstrapSystemTables(database, dialect); err != nil {
+		t.Fatal("bootstrap isolated activation database:", err)
+	}
+	definition := contract.WorkflowDefinition{
+		ID: "config-activated-workflow", Version: 1, Entry: "finish",
+		Steps: []contract.StepDefinition{{ID: "finish", Kind: contract.StepEnd, End: &contract.EndSpec{Outcome: "complete"}}},
+	}
+	baseConfig := doctype.ToSExpr(&doctype.ConfigSnapshot{})
+	searchableText := &doctype.DocType{Name: "Searchable Text Probe", Module: "Test", Fields: []doctype.Field{
+		{Fieldname: "description", Fieldtype: "Text", SearchIndex: true},
+	}}
+	draftConfig := doctype.ToSExpr(&doctype.ConfigSnapshot{
+		DocTypes:            []*doctype.DocType{searchableText},
+		WorkflowDefinitions: []contract.WorkflowDefinition{definition},
+	})
+	_, err = database.Exec(`INSERT INTO _kora_config_version
+		(id, site, version, created_at, created_by, label, status, is_active, config)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"workflow-active", "workflow-site", 1, time.Now(), "setup", "Active", "Active", 1, baseConfig,
+		"workflow-draft", "workflow-site", 2, time.Now(), "activation-admin", "Draft", "Draft", 0, draftConfig)
+	if err != nil {
+		t.Fatal("insert config version fixtures:", err)
+	}
+	tenant, err := contract.ParseTenantID("workflow-tenant-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitionStore, err := workflowsql.NewDefinitionStore(database, dialect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := definitionStore.Ensure(t.Context()); err != nil {
+		t.Fatal("ensure workflow definition store:", err)
+	}
+	repository := &activationRecoveryWorkflowRepository{DefinitionRepository: definitionStore, store: definitionStore, failOnce: true}
+	catalog := workflow.NewCatalog()
+	if err := catalog.Freeze(); err != nil {
+		t.Fatal(err)
+	}
+	definitions, err := workflow.NewService(repository, apiWorkflowAuthorizer{}, catalog, apiWorkflowSchemas{}, apiWorkflowWaits{}, time.Now)
+	if err != nil {
+		t.Fatal("construct workflow definition service:", err)
+	}
+	execution, err := policy.NewVerifiedExecution(tenant, contract.ActorContext{PrincipalID: "activation-admin", PrincipalType: contract.PrincipalHuman, Site: "workflow-site", Roles: []string{doctype.AdminRole}})
+	if err != nil {
+		t.Fatal("construct activation identity:", err)
+	}
+	registry := doctype.NewRegistry()
+	handler := NewHandler(registry, &orm.TxManager{DB: database, Registry: registry, Dialect: dialect})
+	handler.RuntimeServices = NewSiteRuntimeServices()
+	handler.RuntimeServices.Replace("workflow-site", SiteRuntimeService{WorkflowDefinitions: definitions})
+	activate := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		gin.SetMode(gin.TestMode)
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/system/config/versions/workflow-draft/activate", nil)
+		ctx.Params = gin.Params{{Key: "id", Value: "workflow-draft"}}
+		ctx.Set("site_db", database)
+		ctx.Set("site_registry", registry)
+		ctx.Set("site_name", "workflow-site")
+		ctx.Set("site_db_type", "mysql")
+		ctx.Set("policy_execution", execution)
+		ctx.Set("user", "activation-admin")
+		handler.HandleConfigVersionActivate(ctx)
+		return recorder
+	}
+	first := activate()
+	if first.Code != http.StatusInternalServerError || repository.failOnce {
+		t.Fatalf("activation with injected workflow-store failure returned HTTP %d: %s", first.Code, first.Body.String())
+	}
+	var phase string
+	if err := database.QueryRow(`SELECT phase FROM _kora_config_operation WHERE site = ? AND version_id = ? AND kind = 'activate'`, "workflow-site", "workflow-draft").Scan(&phase); err != nil {
+		t.Fatal("read interrupted activation phase:", err)
+	}
+	if phase != configstore.ActivationActivated {
+		t.Fatalf("workflow publication failure left activation phase %q, want activated", phase)
+	}
+	second := activate()
+	if second.Code != http.StatusOK {
+		t.Fatalf("activation recovery returned HTTP %d: %s", second.Code, second.Body.String())
+	}
+	loaded, _, err := definitionStore.GetDefinition(t.Context(), tenant, definition.ID, definition.Version)
+	if err != nil {
+		t.Fatal("load recovered workflow definition:", err)
+	}
+	if loaded.ID != definition.ID || loaded.Version != definition.Version {
+		t.Fatalf("recovered workflow definition = %+v", loaded)
+	}
+	if err := database.QueryRow(`SELECT phase FROM _kora_config_operation WHERE site = ? AND version_id = ? AND kind = 'activate'`, "workflow-site", "workflow-draft").Scan(&phase); err != nil {
+		t.Fatal("read completed activation phase:", err)
+	}
+	if phase != configstore.ActivationCompleted {
+		t.Fatalf("recovered activation phase = %q, want completed", phase)
+	}
+	var indexType, indexedColumn string
+	var indexPrefix sql.NullInt64
+	if err := database.QueryRow(`SELECT INDEX_TYPE, COLUMN_NAME, SUB_PART FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`, searchableText.RawTableName(), "idx_"+searchableText.RawTableName()+"_description").Scan(&indexType, &indexedColumn, &indexPrefix); err != nil {
+		t.Fatal("load MySQL searchable TEXT index:", err)
+	}
+	if indexType != "BTREE" || indexedColumn != "description" || !indexPrefix.Valid || indexPrefix.Int64 != 191 {
+		t.Fatalf("MySQL searchable TEXT index type/column/prefix = %q/%q/%v, want BTREE/description/191", indexType, indexedColumn, indexPrefix)
+	}
+}
+
+type activationRecoveryWorkflowRepository struct {
+	workflow.DefinitionRepository
+	store    *workflowsql.DefinitionStore
+	failOnce bool
+}
+
+func (r *activationRecoveryWorkflowRepository) PublishImportedBatch(ctx context.Context, tenant contract.TenantID, actor contract.PrincipalID, definitions []contract.WorkflowDefinition, now time.Time) error {
+	if r.failOnce {
+		r.failOnce = false
+		return errors.New("injected workflow import interruption")
+	}
+	return r.store.PublishImportedBatch(ctx, tenant, actor, definitions, now)
 }
 
 func runActivationCrashChild(t *testing.T) {

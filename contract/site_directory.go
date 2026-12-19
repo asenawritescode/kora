@@ -41,6 +41,15 @@ type SiteDirectoryEntryV2 struct {
 	DataPlaneRef      string       `json:"data_plane_ref,omitempty"`
 }
 
+// SiteDirectoryPage is one bounded, revision-consistent management inventory page.
+//
+//contract:wire
+type SiteDirectoryPage struct {
+	DirectoryRevision uint64           `json:"directory_revision"`
+	Sites             []SiteDescriptor `json:"sites"`
+	NextAfter         string           `json:"next_after,omitempty"`
+}
+
 // ValidateSiteDirectoryEntryV2 checks the safe, versioned routing projection.
 // It intentionally does not interpret aliases as authorization grants.
 func ValidateSiteDirectoryEntryV2(value SiteDirectoryEntryV2) error {

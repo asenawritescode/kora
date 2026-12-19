@@ -9,9 +9,7 @@ Kigae is the open-source modular business software project and application engin
 
 ## Architecture target
 
-The [architecture specification](docs/architecture/target-state-spec.md) defines the planned module boundaries, runtime ownership, database budgets, requests and workflows, consumer contracts, implementation order and deployment gates. It describes a target; current support remains governed by the capability registry and tested implementation.
-
-See the [database support matrix](docs/architecture/database-support-matrix.md) for tested backend evidence and its current limits.
+Current support is governed by the capability registry and tested implementation.
 
 ## Quick Start (Docker)
 
@@ -68,7 +66,7 @@ KORA_DB_TYPE=mysql KORA_DB_HOST=127.0.0.1 KORA_DB_USER=root KORA_DB_PASSWORD=kor
 - **AI Doctype Generator** — AI-assisted draft creation for DocType YAML.
 - **Config-Driven Admin** — forms, lists, filters, workflows, and page manifests are rendered from configuration, but the runtime remains DocType-centric rather than fully generic-resource-based.
 - **Multi-Site** — path-based (`/s/:site/api/...`) by default, with host-based routing only for configured domains. Sites created from the console are persisted in the database.
-- **Multi-Database** — MySQL is the primary self-host backend. PostgreSQL and remote LibSQL have dialect and package-level integration coverage with remaining gaps; MariaDB is not separately validated. See the [database support matrix](docs/architecture/database-support-matrix.md).
+- **Multi-Database** — MySQL is the primary self-host backend. PostgreSQL and remote LibSQL have dialect and package-level integration coverage with remaining gaps; MariaDB is not separately validated.
 - **Console UI** — `/console` for system admin: create/edit sites, view health, manage all sites.
 - **Self-Service Onboarding** — public site creation at `/onboard` when `KORA_CONSOLE_ONBOARDING_ENABLED=true`. Users create their own sites with admin accounts. Rate-limited (3/hr/IP).
 - **Cloud-managed AI** — when connected to Kigae Cloud, workspace chat uses the provider configured by Cloud. Per-site provider keys remain available for standalone deployments.
@@ -103,7 +101,7 @@ experimental, and what is still planned.
 - The current engine is DocType-centric, not a fully generic resource engine.
 - The current frontend is a React SPA with an embedded page-manifest runtime, not an ES-module/Franken UI runtime.
 - The current kernel, contract surface, workflow runtime, and AI/MCP surfaces are real, but still evolving.
-- PostgreSQL and LibSQL coverage is partial; the [database support matrix](docs/architecture/database-support-matrix.md) records current evidence and open validation gates.
+- PostgreSQL and LibSQL coverage is partial; MariaDB is not separately validated.
 
 ## Configuration
 
@@ -111,7 +109,12 @@ Runtime config comes from environment variables plus site metadata in the databa
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `KORA_DB_TYPE` | `mysql` | `mysql`, `postgres`, or `libsql`; backend evidence and limits are in the [database support matrix](docs/architecture/database-support-matrix.md) |
+| `KORA_DB_TYPE` | `mysql` | `mysql`, `postgres`, or `libsql` |
+| `KORA_PAYMENT_SERVICE_URL` | — | Shared integration-service base URL for `daraja` and `cashfin`; set once per Engine deployment |
+| `KORA_PAYMENT_SERVICE_TOKEN` | — | Shared bearer secret for the integration service; must match its `PAYMENT_SERVICE_SHARED_TOKEN` |
+| `KORA_ENGINE_CLOUD_PAYMENT_TOKEN_URL` | — | Cloud endpoint that exchanges the authenticated Kora user and tenant for a short-lived payment-service token |
+| `KORA_ENGINE_CLOUD_PAYMENT_TOKEN` | — | Engine-to-Cloud credential; match Cloud's `KORA_INTEGRATION_TOKEN` |
+| `KORA_CLOUD_OIDC_ISSUER` | — | Kora Cloud issuer used for sign-in identity linking and token delegation |
 | `KORA_DB_HOST` | `127.0.0.1` | DB host (or HTTP URL for LibSQL) |
 | `KORA_DB_USER` | — | DB user |
 | `KORA_DB_PASSWORD` | — | DB password |
@@ -138,6 +141,15 @@ Runtime config comes from environment variables plus site metadata in the databa
 | `KORA_RATE_LIMIT` | `100` | Max requests per minute per IP |
 | `KORA_RATE_BURST` | `200` | Rate limiter burst allowance |
 | `KORA_CONSOLE_ONBOARDING_ENABLED` | `false` | Enable public console onboarding at `/onboard` |
+
+The shared payment URL is infrastructure configuration. For Cloud-backed auth,
+set `KORA_ENGINE_CLOUD_PAYMENT_TOKEN_URL` and `KORA_ENGINE_CLOUD_PAYMENT_TOKEN`;
+Kora exchanges the active user and tenant with Cloud using the Engine-to-Cloud
+credential, then sends
+Cloud's short-lived signed token to integration-server. Configure the service
+with the Cloud OIDC issuer so it can verify the token and scope payment state
+to its signed tenant claim. `KORA_PAYMENT_SERVICE_TOKEN` remains available as
+a compatibility mode.
 
 ### Environment variable names (`ZANA_*` and `KORA_*`)
 

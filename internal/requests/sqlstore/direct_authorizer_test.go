@@ -129,6 +129,34 @@ func TestDirectTaskAuthorizerRejectsRevokedTenantUser(t *testing.T) {
 	}
 }
 
+func TestDirectTaskAuthorizerResolvesCurrentRoleMembersExactlyAndBoundedly(t *testing.T) {
+	database, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal("sqlmock database:", err)
+	}
+	defer database.Close()
+	authorizer, err := NewDirectTaskAuthorizer(database, db.Resolve("mysql"))
+	if err != nil {
+		t.Fatal("authorizer:", err)
+	}
+	mock.ExpectQuery("SELECT name, COALESCE\\(roles, ''\\) FROM _kora_user WHERE site = \\? AND enabled = \\? ORDER BY name LIMIT \\?").
+		WithArgs("tenant-route", true, 10001).
+		WillReturnRows(sqlmock.NewRows([]string{"name", "roles"}).
+			AddRow("agent-a", "Requester, Service Agent").
+			AddRow("agent-b", "Service Agent Backup").
+			AddRow("manager-a", "Service Manager,Service Agent"))
+	users, err := authorizer.UsersWithRoles(context.Background(), "tenant-route", []string{"Service Agent"}, 10)
+	if err != nil {
+		t.Fatal("resolve role members:", err)
+	}
+	if len(users) != 2 || users[0].Principal != "agent-a" || users[1].Principal != "manager-a" || len(users[1].Roles) != 2 {
+		t.Fatalf("role members=%+v", users)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal("SQL expectations:", err)
+	}
+}
+
 func requestsTestRecord() requests.RequestRecord {
 	return requests.RequestRecord{Tenant: "tenant-stable-id", ID: "01K7REQUEST00000000000000000", Kind: contract.RequestTask, Status: contract.RequestPending, Requester: "requester", Revision: "1",
 		Assignments: []requests.AssignmentRecord{{ID: "assignment-1", RequestID: "01K7REQUEST00000000000000000", Principal: "assignee", Status: contract.AssignmentPending, AllowedResponses: []contract.ResponseKind{contract.ResponseComplete}}}}

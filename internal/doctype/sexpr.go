@@ -33,6 +33,9 @@ func ToSExpr(snapshot *ConfigSnapshot) string {
 	writeDoctypesSection(&b, snapshot.DocTypes)
 	writeRolesSection(&b, snapshot.Roles)
 	writePermissionsSection(&b, snapshot.Permissions)
+	if snapshot.AccessConfigPresent {
+		b.WriteString("\n  (access-config-complete)")
+	}
 	writeViewsSection(&b, snapshot.Views)
 	writeJSONSection(&b, "metrics", "metric-json", snapshot.Metrics)
 	writeJSONSection(&b, "dashboards", "dashboard-json", snapshot.Dashboards)
@@ -41,6 +44,7 @@ func ToSExpr(snapshot *ConfigSnapshot) string {
 	writeJSONSection(&b, "print-formats", "print-format-json", snapshot.PrintFormats)
 	writeScriptsSection(&b, snapshot.Scripts)
 	writeScheduledJobsSection(&b, snapshot.ScheduledJobs)
+	writeWorkflowDefinitionsSection(&b, snapshot.WorkflowDefinitions)
 	writeModuleDescriptorsSection(&b, snapshot.Modules)
 	writePublishedBindingsSection(&b, snapshot.PublishedBindings)
 
@@ -183,6 +187,30 @@ func writeScheduledJobsSection(b *strings.Builder, jobs []contract.ScheduledJobD
 			continue // ConfigSnapshot jobs contain JSON wire values by contract.
 		}
 		b.WriteString("\n    (scheduled-job-json ")
+		b.WriteString(quoteSExprString(string(encoded)))
+		b.WriteString(")")
+	}
+	b.WriteString(")")
+}
+
+func writeWorkflowDefinitionsSection(b *strings.Builder, definitions []contract.WorkflowDefinition) {
+	if len(definitions) == 0 {
+		return
+	}
+	ordered := append([]contract.WorkflowDefinition(nil), definitions...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].ID != ordered[j].ID {
+			return ordered[i].ID < ordered[j].ID
+		}
+		return ordered[i].Version < ordered[j].Version
+	})
+	b.WriteString("\n  (workflow-definitions")
+	for _, definition := range ordered {
+		encoded, err := json.Marshal(definition)
+		if err != nil {
+			continue // Workflow definitions are validated before snapshot serialization.
+		}
+		b.WriteString("\n    (workflow-definition-json ")
 		b.WriteString(quoteSExprString(string(encoded)))
 		b.WriteString(")")
 	}
@@ -1097,6 +1125,8 @@ func buildSnapshot(children []*sNode) (*ConfigSnapshot, error) {
 					return nil, err
 				}
 				snapshot.Roles = roles
+			case "access-config-complete":
+				snapshot.AccessConfigPresent = true
 			case "permissions":
 				perms, err := parsePermissions(child.Children[1:])
 				if err != nil {
@@ -1132,6 +1162,12 @@ func buildSnapshot(children []*sNode) (*ConfigSnapshot, error) {
 					return nil, err
 				}
 				snapshot.ScheduledJobs = jobs
+			case "workflow-definitions":
+				definitions, err := parseWorkflowDefinitions(child.Children[1:])
+				if err != nil {
+					return nil, err
+				}
+				snapshot.WorkflowDefinitions = definitions
 			case "modules":
 				modules, err := parseModuleDescriptors(child.Children[1:])
 				if err != nil {
@@ -1180,6 +1216,21 @@ func parseScheduledJobs(nodes []*sNode) ([]contract.ScheduledJobDefinition, erro
 		jobs = append(jobs, job)
 	}
 	return jobs, nil
+}
+
+func parseWorkflowDefinitions(nodes []*sNode) ([]contract.WorkflowDefinition, error) {
+	definitions := make([]contract.WorkflowDefinition, 0, len(nodes))
+	for _, node := range nodes {
+		if !node.IsList || len(node.Children) != 2 || nodeStr(node.Children[0]) != "workflow-definition-json" {
+			return nil, fmt.Errorf("invalid workflow definition form")
+		}
+		var definition contract.WorkflowDefinition
+		if err := json.Unmarshal([]byte(nodeStr(node.Children[1])), &definition); err != nil {
+			return nil, fmt.Errorf("invalid workflow definition JSON: %w", err)
+		}
+		definitions = append(definitions, definition)
+	}
+	return definitions, nil
 }
 
 func parseModuleDescriptors(nodes []*sNode) ([]contract.ModuleDescriptor, error) {

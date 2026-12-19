@@ -92,6 +92,19 @@ func (s tenantWorkflowSchemas) Registered(ref contract.SchemaRef) bool {
 	return builtinWorkflowSchema(ref) || s.base != nil && s.base.Registered(ref)
 }
 
+func (s tenantWorkflowSchemas) Describe(ref contract.SchemaRef) (json.RawMessage, bool) {
+	if builtin := builtinWorkflowSchemaDocument(ref); len(builtin) > 0 {
+		return append(json.RawMessage(nil), builtin...), true
+	}
+	if describer, ok := s.base.(workflow.PayloadSchemaDocumentProvider); ok {
+		document, found := describer.Describe(ref)
+		if found && json.Valid(document) {
+			return append(json.RawMessage(nil), document...), true
+		}
+	}
+	return nil, false
+}
+
 func (s tenantWorkflowSchemas) Validate(ref contract.SchemaRef, data json.RawMessage) error {
 	if err := validateBuiltinWorkflowSchema(ref, data); err != errUnrecognizedWorkflowSchema {
 		if err == nil && ref == notificationWorkflowInputSchema {
@@ -405,7 +418,7 @@ func newEngineWorkflowIdentity(tenant contract.TenantID, siteName string, grants
 	}
 	return workflow.NewTenantServiceIdentityProvider(tenant, contract.ActorContext{
 		PrincipalID: string(principal), PrincipalType: contract.PrincipalService,
-		Site: siteName, AuthenticatedAt: time.Now().UTC(),
+		Site: siteName, Roles: []string{"Kora Workflow"}, AuthenticatedAt: time.Now().UTC(),
 	}, grants)
 }
 

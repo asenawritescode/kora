@@ -2,6 +2,8 @@ package api
 
 import (
 	"crypto/sha256"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -29,6 +31,7 @@ type DraftConfigurationRequest struct {
 	BaseConfigVersionID  string                                 `json:"base_config_version_id,omitempty"`
 	CreatedBy            string                                 `json:"created_by,omitempty"` // legacy input; attribution uses verified execution
 	DocTypes             []*doctype.DocType                     `json:"doctypes"`
+	UpdatedDocTypes      []*doctype.DocType                     `json:"updated_doctypes,omitempty"`
 	Roles                []*doctype.Role                        `json:"roles,omitempty"`
 	Permissions          []*DraftPermission                     `json:"permissions,omitempty"`
 	Views                []*doctype.View                        `json:"views,omitempty"`
@@ -72,18 +75,29 @@ func (h *Handler) HandleConfigurationDraft(c *gin.Context) {
 		badRequestError(c, "proposal.invalid_scheduled_jobs", err.Error(), nil)
 		return
 	}
-	if len(req.DocTypes) == 0 {
-		badRequestError(c, "proposal.doctypes_required", "At least one DocType is required", nil)
+	if len(req.DocTypes) == 0 && len(req.UpdatedDocTypes) == 0 && len(req.Roles) == 0 && len(req.Permissions) == 0 && len(req.Views) == 0 && len(req.Scripts) == 0 && len(req.ScheduledJobs) == 0 && len(req.WorkflowDefinitions) == 0 && req.PublishedBindings == nil {
+		badRequestError(c, "proposal.configuration_required", "At least one configuration change is required", nil)
 		return
 	}
 
-	ordered, err := orderDraftDocTypes(req.DocTypes)
+	reg := h.siteRegistry(c)
+	for _, dt := range req.UpdatedDocTypes {
+		if dt == nil || strings.TrimSpace(dt.Name) == "" || reg == nil || !reg.Has(dt.Name) {
+			conflictError(c, "doctype.update_target_missing", "updated_doctypes must identify an existing DocType", nil)
+			return
+		}
+		preserveModuleOwnership(dt, reg.Get(dt.Name))
+	}
+	ordered, err := orderDraftDocTypes(append(append([]*doctype.DocType(nil), req.DocTypes...), req.UpdatedDocTypes...))
 	if err != nil {
 		c.JSON(http.StatusConflict, ErrorResponse{Error: map[string]string{"message": err.Error()}})
 		return
 	}
 
-	reg := h.siteRegistry(c)
+	updated := make(map[string]bool, len(req.UpdatedDocTypes))
+	for _, dt := range req.UpdatedDocTypes {
+		updated[normalizeDocTypeName(dt.Name)] = true
+	}
 	for _, dt := range ordered {
 		if err := dt.Validate(); err != nil {
 			c.JSON(http.StatusBadRequest, ErrorResponse{Error: map[string]string{
@@ -91,7 +105,7 @@ func (h *Handler) HandleConfigurationDraft(c *gin.Context) {
 			}})
 			return
 		}
-		if reg != nil && reg.Has(dt.Name) {
+		if reg != nil && reg.Has(dt.Name) && !updated[normalizeDocTypeName(dt.Name)] {
 			// Conversational clients may include existing definitions in a
 			// complete candidate so the draft snapshot remains self-contained.
 			// Reusing an identical definition is safe; changed definitions still
@@ -119,8 +133,12 @@ func (h *Handler) HandleConfigurationDraft(c *gin.Context) {
 	}
 
 	store := configstore.NewStore(h.siteTx(c).DB, h.siteDialect(c))
-	snapshot, baseVersionID, err := store.LoadDraftHeadSnapshot(c.GetString("site_name"))
+	snapshot, headVersionID, baseVersionID, err := store.LoadDraftHeadSnapshotAndBase(c.GetString("site_name"))
 	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			internalError(c, "loading configuration draft head", err)
+			return
+		}
 		snapshot, err = store.CollectSnapshot(reg, c.GetString("site_name"))
 		if err != nil {
 			internalError(c, "collecting configuration snapshot", err)
@@ -128,14 +146,24 @@ func (h *Handler) HandleConfigurationDraft(c *gin.Context) {
 		}
 		baseVersionID = ""
 	}
-	if req.BaseConfigVersionID != "" && baseVersionID != "" && req.BaseConfigVersionID != baseVersionID {
+	if req.BaseConfigVersionID != "" && req.BaseConfigVersionID != baseVersionID {
 		c.JSON(http.StatusConflict, ErrorResponse{Error: map[string]string{"message": "proposal is based on a stale configuration"}})
 		return
 	}
 	if req.BaseConfigVersionID != "" {
 		baseVersionID = req.BaseConfigVersionID
 	}
-	snapshot.PublishedBindings = append([]contract.ConfigurationSurfaceBinding(nil), req.PublishedBindings...)
+	if req.DraftConfigVersionID != "" && req.DraftConfigVersionID != headVersionID {
+		c.JSON(http.StatusConflict, ErrorResponse{Error: map[string]string{"message": "draft version changed; reload the latest draft before saving"}})
+		return
+	}
+	if err := store.EnsureSnapshotAccessConfiguration(snapshot, c.GetString("site_name")); err != nil {
+		internalError(c, "loading versioned access configuration", err)
+		return
+	}
+	if req.PublishedBindings != nil {
+		snapshot.PublishedBindings = append([]contract.ConfigurationSurfaceBinding(nil), req.PublishedBindings...)
+	}
 	for _, dt := range ordered {
 		doctype.UpsertSnapshotDocType(snapshot, dt)
 	}

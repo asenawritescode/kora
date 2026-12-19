@@ -185,6 +185,32 @@ func (c publishedComponentCheck) operation() {
 	if published && (!operation.lineEntry || !operation.payment) {
 		c.add("reference.operation_incompatible", refPath, "operation", ref, "submit operation must publish both presentation.line_entry and payment")
 	}
+	for _, binding := range []struct {
+		name            string
+		paymentRequired bool
+	}{
+		{name: "begin_payment_operation_ref"},
+		{name: "settle_payment_operation_ref", paymentRequired: true},
+	} {
+		relatedRef := strings.TrimSpace(c.component.Bindings[binding.name])
+		if relatedRef == "" {
+			continue
+		}
+		related, exists := c.catalog.operations[relatedRef]
+		relatedPath := c.path + ".bindings." + binding.name
+		if !exists {
+			c.add("reference.operation_missing", relatedPath, "operation", relatedRef, fmt.Sprintf("operation %q is not published by an installed module", relatedRef))
+			continue
+		}
+		if binding.paymentRequired && !related.payment {
+			c.add("reference.operation_incompatible", relatedPath, "operation", relatedRef, "settlement operation must publish a payment binding")
+		}
+		for input := range c.component.Context {
+			if !related.inputs[input] {
+				c.add("reference.operation_input_missing", relatedPath, "operation_input", input, fmt.Sprintf("%q is not an input of operation %q", input, relatedRef))
+			}
+		}
+	}
 	for input, source := range c.component.Context {
 		contextPath := c.path + ".context." + input
 		if published && !operation.inputs[input] {

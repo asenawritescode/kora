@@ -1,0 +1,9 @@
+- name: Requester
+  workspace_access: true
+  description: Submits and tracks service requests.
+- name: Service Agent
+  workspace_access: true
+  description: Triage and complete assigned requests.
+- name: Service Manager
+  workspace_access: true
+  description: Approves urgent work and oversees the queue.

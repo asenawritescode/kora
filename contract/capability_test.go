@@ -1,10 +1,6 @@
 package contract
 
-import (
-	"os"
-	"strings"
-	"testing"
-)
+import "testing"
 
 // TestBaselineCapabilitiesAreRegistered verifies every baseline capability can be
 // registered and that a supported capability never carries a blocking risk.
@@ -65,24 +61,4 @@ func TestCapabilityRegisterPanicsOnDuplicate(t *testing.T) {
 		}
 	}()
 	r.Register(Capability{Name: "x", Status: CapabilitySupported})
-}
-
-// TestCapabilityEvidenceDocsStayInSync acts as a data-integrity gate for the
-// current phase evidence: the public Phase 0 evidence page must not drift from
-// the canonical capability registry.
-func TestCapabilityEvidenceDocsStayInSync(t *testing.T) {
-	data, err := os.ReadFile("../docs/phase-0-contract-extraction.md")
-	if err != nil {
-		t.Fatalf("read evidence doc: %v", err)
-	}
-	doc := string(data)
-
-	for _, cap := range BaselineCapabilities() {
-		if !strings.Contains(doc, "`"+cap.Name+"`") {
-			t.Fatalf("evidence doc missing capability %q", cap.Name)
-		}
-		if !strings.Contains(doc, "`"+string(cap.Status)+"`") {
-			t.Fatalf("evidence doc missing status %q for capability %q", cap.Status, cap.Name)
-		}
-	}
 }

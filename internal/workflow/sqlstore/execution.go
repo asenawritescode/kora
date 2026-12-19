@@ -31,6 +31,12 @@ func NewExecutionStore(database *sql.DB, dialect db.Dialect) (*ExecutionStore, e
 }
 
 var _ workflow.ExecutionStore = (*ExecutionStore)(nil)
+var _ workflow.FailedClaimReleaser = (*ExecutionStore)(nil)
+
+const (
+	workflowClaimRetryInitialDelay = time.Second
+	workflowClaimRetryMaximumDelay = 5 * time.Minute
+)
 
 // BeginExternalAttempt records ownership and retry identity before a provider
 // call. If the process dies after the effect starts, recovery can distinguish
@@ -384,6 +390,77 @@ func (s *ExecutionStore) Release(ctx context.Context, claim workflow.Claim) erro
 	return nil
 }
 
+// ReleaseFailed durably schedules a failed claim for bounded exponential
+// retry. It also records the runtime failure in the same transaction so a
+// restart neither loses the backoff nor hides the retry from workflow history.
+func (s *ExecutionStore) ReleaseFailed(ctx context.Context, claim workflow.Claim, detail string) error {
+	if ctx == nil {
+		return fmt.Errorf("release failed workflow claim requires context")
+	}
+	if err := s.validateClaim(claim, 0); err != nil {
+		return err
+	}
+	if len(detail) > 8192 {
+		return contract.NewError(contract.CodeValidationFailed, "workflow retry detail exceeds 8 KiB")
+	}
+	if detail == "" {
+		detail = "Workflow step could not commit; retry scheduled after backoff"
+	}
+	tx, err := s.database.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin failed workflow claim release: %w", err)
+	}
+	defer tx.Rollback()
+
+	var priorRetries uint64
+	if err := tx.QueryRowContext(ctx, db.Rebind(s.dialect, `SELECT COUNT(*) FROM _kora_workflow_history WHERE tenant_id=? AND instance_id=? AND step_id=? AND kind='retry_scheduled'`), string(claim.Tenant), string(claim.InstanceID), string(claim.StepID)).Scan(&priorRetries); err != nil {
+		return fmt.Errorf("count workflow claim retries: %w", err)
+	}
+	retryAt := time.Now().UTC().Add(workflowClaimRetryDelay(priorRetries))
+	stamp := "CURRENT_TIMESTAMP"
+	if s.dialect.DriverName() == "mysql" {
+		stamp = "CURRENT_TIMESTAMP(6)"
+	}
+	update := `UPDATE _kora_workflow_instance SET status='retrying',next_wake_at=?,lease_owner=NULL,lease_until=NULL,updated_at=` + stamp + ` WHERE tenant_id=? AND id=? AND current_step=? AND status='running' AND lease_owner=? AND lease_fence=? AND revision=? AND lease_until>` + stamp
+	result, err := tx.ExecContext(ctx, db.Rebind(s.dialect, update), retryAt, string(claim.Tenant), string(claim.InstanceID), string(claim.StepID), claim.Owner, uint64(claim.Fence), mustRevision(claim.Revision))
+	if err != nil {
+		return fmt.Errorf("schedule failed workflow claim retry: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return contract.NewError(contract.CodeConflict, "workflow claim is stale or expired")
+	}
+	var sequence uint64
+	if err := tx.QueryRowContext(ctx, db.Rebind(s.dialect, `SELECT COALESCE(MAX(sequence),0)+1 FROM _kora_workflow_history WHERE tenant_id=? AND instance_id=?`), string(claim.Tenant), string(claim.InstanceID)).Scan(&sequence); err != nil {
+		return fmt.Errorf("allocate workflow retry history sequence: %w", err)
+	}
+	insert := `INSERT INTO _kora_workflow_history (tenant_id,instance_id,sequence,step_id,kind,status,actor_id,detail,created_at) VALUES (?,?,?,?,?,?,?,?,` + stamp + `)`
+	if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, insert), string(claim.Tenant), string(claim.InstanceID), sequence, string(claim.StepID), "retry_scheduled", string(contract.InstanceRetrying), "kora-workflow-runtime", detail); err != nil {
+		return fmt.Errorf("record workflow retry history: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit failed workflow claim release: %w", err)
+	}
+	return nil
+}
+
+func workflowClaimRetryDelay(priorRetries uint64) time.Duration {
+	delay := workflowClaimRetryInitialDelay
+	for retry := uint64(0); retry < priorRetries && delay < workflowClaimRetryMaximumDelay; retry++ {
+		if delay > workflowClaimRetryMaximumDelay/2 {
+			return workflowClaimRetryMaximumDelay
+		}
+		delay *= 2
+	}
+	if delay > workflowClaimRetryMaximumDelay {
+		return workflowClaimRetryMaximumDelay
+	}
+	return delay
+}
+
 // CommitStep persists attempt, instance progress, timer state, history and
 // required events under the same fenced transaction. It does not execute a
 // business mutation; local actions must use LocalActionExecutor.
@@ -483,8 +560,24 @@ func (s *ExecutionStore) CommitStepInTx(ctx context.Context, tx *sql.Tx, change 
 	if change.NextWakeAt != nil {
 		wake = change.NextWakeAt.UTC()
 	}
-	update := `UPDATE _kora_workflow_instance SET status = ?, current_step = ?, revision = revision + 1, next_wake_at = ?, lease_owner = NULL, lease_until = NULL, updated_at = ` + stamp + ` WHERE tenant_id = ? AND id = ? AND current_step = ? AND status = 'running' AND lease_owner = ? AND lease_fence = ? AND revision = ? AND lease_until > ` + stamp
-	result, err := tx.ExecContext(ctx, db.Rebind(s.dialect, update), string(change.Status), nextStep, wake, string(change.Claim.Tenant), string(change.Claim.InstanceID), string(change.Claim.StepID), change.Claim.Owner, uint64(change.Claim.Fence), mustRevision(change.Claim.Revision))
+	update := `UPDATE _kora_workflow_instance SET status = ?, current_step = ?, revision = revision + 1, next_wake_at = ?`
+	updateArgs := []any{string(change.Status), nextStep, wake}
+	if change.SubjectRevision != "" {
+		var current string
+		if err := tx.QueryRowContext(ctx, db.Rebind(s.dialect, `SELECT subject_revision FROM _kora_workflow_instance WHERE tenant_id=? AND id=?`), string(change.Claim.Tenant), string(change.Claim.InstanceID)).Scan(&current); err != nil {
+			return fmt.Errorf("read workflow subject revision before action commit: %w", err)
+		}
+		value, currentErr := strconv.ParseUint(current, 10, 64)
+		next, nextErr := strconv.ParseUint(string(change.SubjectRevision), 10, 64)
+		if currentErr != nil || nextErr != nil || value == 0 || next != value+1 {
+			return contract.NewError(contract.CodeConflict, "workflow subject revision advancement is stale")
+		}
+		update += `, subject_revision = ?`
+		updateArgs = append(updateArgs, string(change.SubjectRevision))
+	}
+	update += `, lease_owner = NULL, lease_until = NULL, updated_at = ` + stamp + ` WHERE tenant_id = ? AND id = ? AND current_step = ? AND status = 'running' AND lease_owner = ? AND lease_fence = ? AND revision = ? AND lease_until > ` + stamp
+	updateArgs = append(updateArgs, string(change.Claim.Tenant), string(change.Claim.InstanceID), string(change.Claim.StepID), change.Claim.Owner, uint64(change.Claim.Fence), mustRevision(change.Claim.Revision))
+	result, err := tx.ExecContext(ctx, db.Rebind(s.dialect, update), updateArgs...)
 	if err != nil {
 		return fmt.Errorf("advance workflow instance: %w", err)
 	}
@@ -549,7 +642,11 @@ func (s *ExecutionStore) CommitStepInTx(ctx context.Context, tx *sql.Tx, change 
 			return fmt.Errorf("record workflow attempt: %w", err)
 		}
 	}
-	_, err = tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id, instance_id, sequence, step_id, kind, status, actor_id, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, `+stampExpr+`)`), string(change.Claim.Tenant), string(change.Claim.InstanceID), sequence, string(change.Claim.StepID), "step_committed", string(change.Status), nil, change.Failure)
+	detail := change.Failure
+	if change.SubjectRevision != "" && detail == "" {
+		detail = "workflow subject revision advanced to " + string(change.SubjectRevision) + " by registered local action"
+	}
+	_, err = tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id, instance_id, sequence, step_id, kind, status, actor_id, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, `+stampExpr+`)`), string(change.Claim.Tenant), string(change.Claim.InstanceID), sequence, string(change.Claim.StepID), "step_committed", string(change.Status), nullableActorID(change.ActorID), detail)
 	if err != nil {
 		return fmt.Errorf("record workflow history: %w", err)
 	}

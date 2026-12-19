@@ -54,15 +54,23 @@ type WorkflowApproval struct {
 	RejectAction string
 }
 
-type Coordinator struct {
-	requests  *requests.Service
-	engine    *kernel.Kernel
-	registry  *doctype.Registry
-	begin     TenantTransaction
-	workflows map[string]WorkflowApproval
+// WorkflowSubjectRevisionAdvancer updates the pinned subject revision of a
+// paused workflow after its governed approval transition changes that subject.
+// Implementations must use the caller-owned transaction.
+type WorkflowSubjectRevisionAdvancer interface {
+	AdvanceSubjectRevisionInTx(context.Context, *sql.Tx, contract.TenantID, contract.InstanceID, contract.StepID, contract.SubjectRef, contract.Revision, contract.Revision, string) error
 }
 
-func NewCoordinator(requestService *requests.Service, engine *kernel.Kernel, registry *doctype.Registry, begin TenantTransaction, workflows map[string]WorkflowApproval) (*Coordinator, error) {
+type Coordinator struct {
+	requests         *requests.Service
+	engine           *kernel.Kernel
+	registry         *doctype.Registry
+	begin            TenantTransaction
+	workflows        map[string]WorkflowApproval
+	workflowSubjects WorkflowSubjectRevisionAdvancer
+}
+
+func NewCoordinator(requestService *requests.Service, engine *kernel.Kernel, registry *doctype.Registry, begin TenantTransaction, workflows map[string]WorkflowApproval, subjectAdvancer ...WorkflowSubjectRevisionAdvancer) (*Coordinator, error) {
 	if requestService == nil || engine == nil || registry == nil || begin == nil || len(workflows) == 0 {
 		return nil, fmt.Errorf("approval coordinator requires request service, kernel, registry, transaction opener and workflow policy map")
 	}
@@ -73,7 +81,11 @@ func NewCoordinator(requestService *requests.Service, engine *kernel.Kernel, reg
 		}
 		owned[policyID] = action
 	}
-	return &Coordinator{requests: requestService, engine: engine, registry: registry, begin: begin, workflows: owned}, nil
+	var advancer WorkflowSubjectRevisionAdvancer
+	if len(subjectAdvancer) > 0 {
+		advancer = subjectAdvancer[0]
+	}
+	return &Coordinator{requests: requestService, engine: engine, registry: registry, begin: begin, workflows: owned, workflowSubjects: advancer}, nil
 }
 
 // ApproveAndApply records an authorized approval response and applies its
@@ -158,6 +170,20 @@ func (c *Coordinator) ApproveAndApply(ctx context.Context, exec policy.Execution
 	_, afterCommit, commandErr := c.engine.ExecuteInTx(ctx, database, tx, c.registry, operation)
 	if commandErr != nil {
 		return contract.ResponseReceipt{}, commandErr
+	}
+	if requestContext.Source != nil && requestContext.Source.InstanceID != "" {
+		if c.workflowSubjects == nil {
+			return contract.ResponseReceipt{}, contract.NewError(contract.CodeDependencyUnavailable, "workflow subject revision store is unavailable")
+		}
+		oldRevision := requestContext.Subject.Revision
+		oldValue, parseErr := strconv.ParseUint(string(oldRevision), 10, 64)
+		if parseErr != nil || oldValue == 0 || oldValue == ^uint64(0) {
+			return contract.ResponseReceipt{}, contract.NewError(contract.CodeConflict, "workflow subject revision cannot be advanced")
+		}
+		newRevision := contract.Revision(strconv.FormatUint(oldValue+1, 10))
+		if err := c.workflowSubjects.AdvanceSubjectRevisionInTx(ctx, tx, exec.Tenant(), requestContext.Source.InstanceID, requestContext.Source.StepID, *requestContext.Subject, oldRevision, newRevision, exec.Actor().PrincipalID); err != nil {
+			return contract.ResponseReceipt{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return contract.ResponseReceipt{}, fmt.Errorf("commit approval and domain operation: %w", err)

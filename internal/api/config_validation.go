@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,9 +64,9 @@ func handleConfigurationCheck(c *gin.Context, h *Handler, includeImpact bool) {
 	}
 	var err error
 	result := ConfigurationCheckResult{Valid: true, OrderedDocTypes: []string{}, Errors: []string{}, Warnings: []string{}, Conflicts: []ConfigurationConflict{}, Impact: []ConfigurationImpactItem{}}
-	if len(req.DocTypes) == 0 {
+	if len(req.DocTypes) == 0 && len(req.UpdatedDocTypes) == 0 && len(req.Roles) == 0 && len(req.Permissions) == 0 && len(req.Views) == 0 && len(req.Scripts) == 0 && len(req.ScheduledJobs) == 0 && len(req.WorkflowDefinitions) == 0 && req.PublishedBindings == nil {
 		result.Valid = false
-		result.Errors = append(result.Errors, "at least one DocType is required")
+		result.Errors = append(result.Errors, "at least one configuration change is required")
 		c.JSON(http.StatusOK, Response{Data: result})
 		return
 	}
@@ -76,7 +77,22 @@ func handleConfigurationCheck(c *gin.Context, h *Handler, includeImpact bool) {
 	if len(moduleBlockers) > 0 || len(moduleErrors) > 0 {
 		result.Valid = false
 	}
-	ordered, err := orderDraftDocTypes(req.DocTypes)
+	reg := h.siteRegistry(c)
+	validUpdates := make([]*doctype.DocType, 0, len(req.UpdatedDocTypes))
+	for _, dt := range req.UpdatedDocTypes {
+		if dt == nil || strings.TrimSpace(dt.Name) == "" || reg == nil || !reg.Has(dt.Name) {
+			result.Valid = false
+			name := ""
+			if dt != nil {
+				name = strings.TrimSpace(dt.Name)
+			}
+			result.Conflicts = append(result.Conflicts, ConfigurationConflict{Kind: "doctype", Name: name, Detail: "updated_doctypes must identify an existing DocType"})
+			continue
+		}
+		preserveModuleOwnership(dt, reg.Get(dt.Name))
+		validUpdates = append(validUpdates, dt)
+	}
+	ordered, err := orderDraftDocTypes(append(append([]*doctype.DocType(nil), req.DocTypes...), validUpdates...))
 	if err != nil {
 		result.Valid = false
 		result.Errors = append(result.Errors, err.Error())
@@ -84,13 +100,20 @@ func handleConfigurationCheck(c *gin.Context, h *Handler, includeImpact bool) {
 		return
 	}
 	result.OrderedDocTypes = orderedDocTypeNames(ordered)
-	reg := h.siteRegistry(c)
+	updated := make(map[string]bool, len(validUpdates))
+	for _, dt := range validUpdates {
+		updated[normalizeDocTypeName(dt.Name)] = true
+	}
 	for _, dt := range ordered {
 		if err := dt.Validate(); err != nil {
 			result.Valid = false
 			result.Errors = append(result.Errors, fmt.Sprintf("DocType %q failed validation: %v", dt.Name, err))
 		}
 		action, safe, conflict := classifyCandidateDocType(reg, dt)
+		if updated[normalizeDocTypeName(dt.Name)] && reg != nil && reg.Has(dt.Name) {
+			diff := doctype.DiffConfigs([]*doctype.DocType{reg.Get(dt.Name)}, []*doctype.DocType{dt})
+			action, safe, conflict = "update", !diff.IsBreaking, nil
+		}
 		if conflict != nil {
 			result.Valid = false
 			result.Conflicts = append(result.Conflicts, *conflict)
@@ -101,11 +124,14 @@ func handleConfigurationCheck(c *gin.Context, h *Handler, includeImpact bool) {
 	}
 
 	store := configstore.NewStore(h.siteTx(c).DB, h.siteDialect(c))
-	_, baseVersionID, loadErr := store.LoadDraftHeadSnapshot(c.GetString("site_name"))
+	_, _, baseVersionID, loadErr := store.LoadDraftHeadSnapshotAndBase(c.GetString("site_name"))
 	if loadErr == nil {
 		result.BaseConfigVersion = baseVersionID
+	} else if !errors.Is(loadErr, sql.ErrNoRows) {
+		result.Valid = false
+		result.Errors = append(result.Errors, "unable to load the current configuration version")
 	}
-	if req.BaseConfigVersionID != "" && result.BaseConfigVersion != "" && req.BaseConfigVersionID != result.BaseConfigVersion {
+	if (loadErr == nil || errors.Is(loadErr, sql.ErrNoRows)) && req.BaseConfigVersionID != "" && req.BaseConfigVersionID != result.BaseConfigVersion {
 		result.Valid = false
 		result.Errors = append(result.Errors, "proposal is based on a stale configuration")
 	}
@@ -380,6 +406,10 @@ func decodeDraftConfigurationRequest(c *gin.Context) (DraftConfigurationRequest,
 		badRequestError(c, "validation.invalid_json", "Invalid request format: "+decodeErr.Error(), nil)
 		return DraftConfigurationRequest{}, false
 	}
+	if req.UpdatedDocTypes, decodeErr = decodeDraftResources[doctype.DocType]("updated_doctypes", wire.UpdatedDocTypes); decodeErr != nil {
+		badRequestError(c, "validation.invalid_json", "Invalid request format: "+decodeErr.Error(), nil)
+		return DraftConfigurationRequest{}, false
+	}
 	if req.Roles, decodeErr = decodeDraftResources[doctype.Role]("roles", wire.Roles); decodeErr != nil {
 		badRequestError(c, "validation.invalid_json", "Invalid request format: "+decodeErr.Error(), nil)
 		return DraftConfigurationRequest{}, false
@@ -479,6 +509,7 @@ func validateWorkflowDefinitionCandidates(handler *Handler, c *gin.Context, defi
 	if service == nil {
 		return []string{"workflow validation is unavailable for this workspace"}
 	}
+	approvalPolicies := handler.runtimeService(c, c.GetString("site_name")).WorkflowApprovalPoliciesByTable
 	issues := make([]string, 0)
 	recordSchemas := newCandidateWorkflowSchemas(registry, proposed)
 	seen := make(map[contract.DefinitionID]struct{}, len(definitions))
@@ -490,6 +521,9 @@ func validateWorkflowDefinitionCandidates(handler *Handler, c *gin.Context, defi
 		seen[definition.ID] = struct{}{}
 		result := service.ValidateCandidateWithRecordSchemas(definition, recordSchemas)
 		for _, issue := range result.Issues {
+			issues = append(issues, fmt.Sprintf("workflow_definitions[%d].%s: %s", i, issue.Path, issue.Detail))
+		}
+		for _, issue := range approvalPolicyIssues(definition, approvalPolicies) {
 			issues = append(issues, fmt.Sprintf("workflow_definitions[%d].%s: %s", i, issue.Path, issue.Detail))
 		}
 	}
@@ -524,7 +558,7 @@ func validateConfigurationCandidateRules(req DraftConfigurationRequest, ordered 
 		if permission.Public {
 			messages = append(messages, "public permission grants are unsupported; configure an explicit reviewed public-access policy")
 		}
-		if !docNames[normalizeDocTypeName(permission.Doctype)] && (registry == nil || !registry.Has(permission.Doctype)) {
+		if !docNames[normalizeDocTypeName(permission.Doctype)] && (registry == nil || !registry.Has(permission.Doctype)) && !doctype.IsEngineManagedPermissionResource(permission.Doctype) {
 			messages = append(messages, fmt.Sprintf("permission references unknown DocType %q", permission.Doctype))
 		}
 		if !roleNames[normalizeDocTypeName(permission.Role)] && permission.Role != doctype.AdminRole {

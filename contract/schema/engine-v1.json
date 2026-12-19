@@ -2894,6 +2894,28 @@
       ],
       "type": "object"
     },
+    "SiteDirectoryPage": {
+      "additionalProperties": false,
+      "properties": {
+        "directory_revision": {
+          "type": "integer"
+        },
+        "next_after": {
+          "type": "string"
+        },
+        "sites": {
+          "items": {
+            "$ref": "#/$defs/SiteDescriptor"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "directory_revision",
+        "sites"
+      ],
+      "type": "object"
+    },
     "SkillContract": {
       "additionalProperties": false,
       "properties": {
@@ -5962,6 +5984,28 @@
         "site_id",
         "status",
         "version"
+      ],
+      "type": "object"
+    },
+    "SiteDirectoryPage": {
+      "additionalProperties": false,
+      "properties": {
+        "directory_revision": {
+          "type": "integer"
+        },
+        "next_after": {
+          "type": "string"
+        },
+        "sites": {
+          "items": {
+            "$ref": "#/$defs/SiteDescriptor"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "directory_revision",
+        "sites"
       ],
       "type": "object"
     },

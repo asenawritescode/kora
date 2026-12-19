@@ -1,0 +1,19 @@
+name: Request Item
+module: Service Desk
+is_child_table: true
+title_field: item
+fields:
+  - fieldname: item
+    fieldtype: Data
+    label: Item
+    reqd: true
+    in_list_view: true
+  - fieldname: description
+    fieldtype: Data
+    label: Description
+  - fieldname: quantity
+    fieldtype: Float
+    label: Quantity
+    default: 1
+    reqd: true
+    in_list_view: true

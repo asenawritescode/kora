@@ -471,6 +471,7 @@ type PaymentOperationContract struct {
 	ReferenceField string `json:"reference_field"`
 	AmountField    string `json:"amount_field"`
 	CurrencyField  string `json:"currency_field"`
+	SettlesAtTill  []string `json:"settles_at_till,omitempty"`
 }
 
 // Validate checks the binding against the operation input schema.

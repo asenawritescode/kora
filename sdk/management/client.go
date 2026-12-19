@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,6 +75,43 @@ type httpClient struct {
 	base   *url.URL
 	http   *http.Client
 	tokens TokenSource
+}
+
+// DirectorySitePage reads one bounded Engine inventory page. It is kept off
+// Client's broad interface so existing management clients can opt in without
+// breaking callers that only implement lifecycle operations.
+func (c *httpClient) DirectorySitePage(ctx context.Context, after string, limit uint16, revision uint64) (contract.SiteDirectoryPage, error) {
+	if limit == 0 || limit > 500 {
+		return contract.SiteDirectoryPage{}, fmt.Errorf("directory page limit must be from 1 to 500")
+	}
+	query := url.Values{}
+	query.Set("after", after)
+	query.Set("limit", strconv.FormatUint(uint64(limit), 10))
+	if after != "" || revision > 0 {
+		query.Set("revision", strconv.FormatUint(revision, 10))
+	}
+	var result contract.SiteDirectoryPage
+	if err := c.do(ctx, http.MethodGet, "/api/management/v2/directory/sites?"+query.Encode(), http.StatusOK, nil, &result); err != nil {
+		return result, err
+	}
+	if len(result.Sites) > int(limit) {
+		return contract.SiteDirectoryPage{}, fmt.Errorf("Engine directory page exceeds requested limit")
+	}
+	for _, descriptor := range result.Sites {
+		if descriptor.Version != contract.SiteDirectoryVersion {
+			return contract.SiteDirectoryPage{}, fmt.Errorf("Engine directory site descriptor version is invalid")
+		}
+		if _, err := contract.ParseTenantID(descriptor.SiteID); err != nil {
+			return contract.SiteDirectoryPage{}, fmt.Errorf("Engine directory site identity is invalid")
+		}
+		if len(descriptor.Aliases) > 50 {
+			return contract.SiteDirectoryPage{}, fmt.Errorf("Engine directory site alias count exceeds limit")
+		}
+	}
+	if len(result.Sites) > 0 && result.NextAfter != result.Sites[len(result.Sites)-1].SiteID {
+		return contract.SiteDirectoryPage{}, fmt.Errorf("Engine directory cursor is invalid")
+	}
+	return result, nil
 }
 
 func NewClient(cfg Config) (Client, error) {

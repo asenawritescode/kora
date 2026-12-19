@@ -1,6 +1,10 @@
 package doctype
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/asenawritescode/kora/contract"
+)
 
 func TestConfigDiffFull_NilDoctypesIsSafe(t *testing.T) {
 	diff := &ConfigDiffFull{
@@ -39,5 +43,27 @@ func TestDiffFullSnapshotsIncludesModifiedAccessSections(t *testing.T) {
 	}
 	if got, want := diff.Summary(), "0 added, 0 removed, 0 changed (0 breaking), 2 section changes"; got != want {
 		t.Fatalf("Summary() = %q, want %q", got, want)
+	}
+}
+
+func TestDiffFullSnapshotsIncludesWorkflowDefinitionChanges(t *testing.T) {
+	before := &ConfigSnapshot{}
+	after := &ConfigSnapshot{WorkflowDefinitions: []contract.WorkflowDefinition{{
+		ID: "service-request-triage", Version: 1, Entry: "finish",
+		Steps: []contract.StepDefinition{{ID: "finish", Kind: contract.StepEnd, End: &contract.EndSpec{Outcome: "closed"}}},
+	}}}
+	diff := DiffFullSnapshots(before, after)
+	if len(diff.SectionChanges) != 1 || diff.SectionChanges[0] != (SectionChange{
+		Section: "workflow_definitions", Change: "added", Name: "service-request-triage",
+		Details: `Workflow definition "service-request-triage" added`,
+	}) {
+		t.Fatalf("workflow config change was not surfaced for review: %#v", diff.SectionChanges)
+	}
+	updated := *after
+	updated.WorkflowDefinitions = append([]contract.WorkflowDefinition(nil), after.WorkflowDefinitions...)
+	updated.WorkflowDefinitions[0].Version = 2
+	updatedDiff := DiffFullSnapshots(after, &updated)
+	if len(updatedDiff.SectionChanges) != 1 || updatedDiff.SectionChanges[0].Change != "modified" {
+		t.Fatalf("workflow revision change was not surfaced: %#v", updatedDiff.SectionChanges)
 	}
 }

@@ -64,6 +64,7 @@ func TestPaymentEndpoints(t *testing.T) {
 			})
 			h := &Handler{Registry: registry}
 			r.POST("/payments", h.HandlePaymentRequest)
+			r.POST("/payments/links", h.HandlePaymentLinkCreate)
 			r.GET("/payments/:id", h.HandlePaymentGet)
 			exec := func(role string) policy.Execution {
 				a := contract.ActorContext{PrincipalID: "u", PrincipalType: contract.PrincipalHuman, SubjectUserID: "u", Site: "s1", Roles: []string{role}, AuthenticatedAt: time.Now().UTC()}
@@ -85,10 +86,10 @@ func TestPaymentEndpoints(t *testing.T) {
 				_ = json.Unmarshal(w.Body.Bytes(), &out)
 				return w.Code, out
 			}
-			body := `{"provider":"cash","amount":"12.50","currency":"KES","contact":"c","source_doctype":"Order"}`
+			body := `{"provider":"cash","amount":"12.50","currency":"KES","contact":"c","source_doctype":"Order","source_id":"ORD-4","source_revision":"3"}`
 			code, out := do("Seller", "POST", "/payments", "k1", body)
 			data, _ := out["data"].(map[string]any)
-			if code != http.StatusOK || data["state"] != "confirmed" {
+			if code != http.StatusOK || data["state"] != "confirmed" || data["source_id"] != "ORD-4" || data["source_revision"] != "3" || data["purpose"] != "Order ORD-4" {
 				t.Fatalf("request: %d %v", code, out)
 			}
 			code, out = do("Seller", "POST", "/payments", "k1", body)
@@ -100,6 +101,9 @@ func TestPaymentEndpoints(t *testing.T) {
 			}
 			if code, _ = do("Seller", "POST", "/payments", "", body); code != http.StatusBadRequest {
 				t.Fatalf("missing key: %d", code)
+			}
+			if code, _ = do("Seller", "POST", "/payments/links", "link-key", `{}`); code != http.StatusBadRequest {
+				t.Fatalf("link route validation: %d", code)
 			}
 			if code, _ = do("Viewer", "POST", "/payments", "k2", body); code != http.StatusForbidden {
 				t.Fatalf("no permission: %d", code)

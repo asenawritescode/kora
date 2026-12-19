@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,36 @@ type InstanceStore struct {
 	database *sql.DB
 	dialect  db.Dialect
 	events   outbox.Writer
+}
+
+// AdvanceSubjectRevisionInTx refreshes a workflow's subject pin after its
+// governed human approval changes the subject in the same tenant transaction.
+func (s *InstanceStore) AdvanceSubjectRevisionInTx(ctx context.Context, tx *sql.Tx, tenant contract.TenantID, instance contract.InstanceID, step contract.StepID, subject contract.SubjectRef, from, to contract.Revision, actorID string) error {
+	if s == nil || s.dialect == nil || ctx == nil || tx == nil || step == "" || subject.Kind == "" || subject.ID == "" || from == "" || to == "" || actorID == "" {
+		return fmt.Errorf("workflow subject revision advancement is invalid")
+	}
+	fromValue, fromErr := strconv.ParseUint(string(from), 10, 64)
+	toValue, toErr := strconv.ParseUint(string(to), 10, 64)
+	if fromErr != nil || toErr != nil || fromValue == 0 || toValue != fromValue+1 {
+		return fmt.Errorf("workflow subject revision must advance by one")
+	}
+	result, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `UPDATE _kora_workflow_instance SET subject_revision=?,revision=revision+1,updated_at=`+s.dialect.NowTimestamp()+` WHERE tenant_id=? AND id=? AND current_step=? AND status=? AND subject_kind=? AND subject_id=? AND subject_revision=?`), string(to), string(tenant), string(instance), string(step), string(contract.InstanceWaiting), subject.Kind, subject.ID, string(from))
+	if err != nil {
+		return fmt.Errorf("advance paused workflow subject revision: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed != 1 {
+		return fmt.Errorf("paused workflow subject revision no longer matches the governed approval")
+	}
+	var sequence uint64
+	if err := tx.QueryRowContext(ctx, db.Rebind(s.dialect, `SELECT COALESCE(MAX(sequence),0)+1 FROM _kora_workflow_history WHERE tenant_id=? AND instance_id=?`), string(tenant), string(instance)).Scan(&sequence); err != nil {
+		return fmt.Errorf("allocate workflow subject history sequence: %w", err)
+	}
+	detail := fmt.Sprintf("subject revision advanced from %s to %s by governed approval", from, to)
+	if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id,instance_id,sequence,step_id,kind,status,actor_id,detail,created_at) VALUES (?,?,?,?,?,?,?,?,`+s.dialect.NowTimestamp()+`)`), string(tenant), string(instance), sequence, string(step), "subject_revision_advanced", string(contract.InstanceWaiting), actorID, detail); err != nil {
+		return fmt.Errorf("record workflow subject revision advancement: %w", err)
+	}
+	return nil
 }
 
 func NewInstanceStore(database *sql.DB, dialect db.Dialect) (*InstanceStore, error) {

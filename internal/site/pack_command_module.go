@@ -249,7 +249,8 @@ func packOperationBinding(cmd *kernel.CommandResource, records map[string]*docty
 		}
 		field := func(ref string) string { return ref[strings.IndexByte(ref, '.')+1:] }
 		p := &contract.PaymentOperationContract{SourceDoctype: cmd.Input.Record, LinesField: field(g.Payment.ForEach),
-			ReferenceField: field(g.Payment.Reference), AmountField: field(g.Payment.Amount), CurrencyField: field(g.Payment.Currency)}
+			ReferenceField: field(g.Payment.Reference), AmountField: field(g.Payment.Amount), CurrencyField: field(g.Payment.Currency),
+			SettlesAtTill: append([]string(nil), g.Payment.SettlesAtTill...)}
 		dt := records[cmd.Input.Record]
 		if dt == nil {
 			return nil, fmt.Errorf("pack.payment_binding_invalid: command %q input.record %q is not in the pack", cmd.Name, cmd.Input.Record)

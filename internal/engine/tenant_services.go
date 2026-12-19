@@ -45,6 +45,7 @@ import (
 	"github.com/asenawritescode/kora/internal/usage"
 	"github.com/asenawritescode/kora/internal/webhook"
 	"github.com/asenawritescode/kora/internal/workflow"
+	workflowsql "github.com/asenawritescode/kora/internal/workflow/sqlstore"
 )
 
 // TenantServiceConfig is the concrete dependency set for constructing services
@@ -431,8 +432,12 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 	}
 	domainKernel.TxManager = domainTx
 	if len(config.WorkflowApprovals) > 0 {
+		workflowSubjects, storeErr := workflowsql.NewInstanceStore(loaded.DB, dialect)
+		if storeErr != nil {
+			return fmt.Errorf("construct workflow subject revision store: %w", storeErr)
+		}
 		approvalApplier, coordinatorErr := process.NewCoordinator(requestService, domainKernel, loaded.Registry,
-			transactionOpener, config.WorkflowApprovals)
+			transactionOpener, config.WorkflowApprovals, workflowSubjects)
 		if coordinatorErr != nil {
 			return fmt.Errorf("construct governed approval coordinator: %w", coordinatorErr)
 		}
@@ -1031,7 +1036,11 @@ func composeRequests(database *sql.DB, dialect kdb.Dialect, registry *doctype.Re
 			return nil, nil, fmt.Errorf("request authorizer factory returned nil")
 		}
 	}
-	service, err := requests.NewService(store, authorizer, requests.ParticipantProjector{}, requests.NoResponseSchemas{}, requestWallClock{}, requestIDs{})
+	projector := requests.Projector(requests.ParticipantProjector{})
+	if provider, ok := authorizer.(interface{ Projector() requests.Projector }); ok {
+		projector = provider.Projector()
+	}
+	service, err := requests.NewService(store, authorizer, projector, requests.NoResponseSchemas{}, requestWallClock{}, requestIDs{})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -20,6 +20,13 @@ type DefinitionRepository interface {
 	GetDefinition(context.Context, contract.TenantID, contract.DefinitionID, uint32) (contract.WorkflowDefinition, contract.DefinitionVersionRef, error)
 }
 
+// ConfigurationDefinitionImporter persists workflow definitions installed by
+// an activated tenant configuration. The batch operation is idempotent for
+// immutable definition versions so activation recovery can safely retry it.
+type ConfigurationDefinitionImporter interface {
+	PublishImportedBatch(context.Context, contract.TenantID, contract.PrincipalID, []contract.WorkflowDefinition, time.Time) error
+}
+
 // DefinitionLister is implemented by durable repositories that can enumerate
 // the latest immutable version for each tenant workflow.
 type DefinitionLister interface {
@@ -38,6 +45,37 @@ type Service struct {
 	waits          WaitFieldRegistry
 	now            func() time.Time
 	moduleSnapshot func(contract.TenantID) (contract.ModuleSnapshot, error)
+}
+
+// CandidateDefinitionValidator applies the same workflow, payload-schema and
+// candidate-record checks as Service without requiring persistence,
+// authorization, or executable action adapters. It is intended for trusted
+// configuration import before tenant DDL is applied.
+type CandidateDefinitionValidator struct {
+	catalog ActionResolver
+	schemas PayloadSchemaRegistry
+	waits   WaitFieldRegistry
+}
+
+func NewCandidateDefinitionValidator(catalog ActionResolver, schemas PayloadSchemaRegistry, waits WaitFieldRegistry) (*CandidateDefinitionValidator, error) {
+	if catalog == nil || schemas == nil || waits == nil {
+		return nil, fmt.Errorf("candidate workflow validator requires action metadata, payload schemas and wait registry")
+	}
+	if schemaValidator, ok := catalog.(interface {
+		ValidateSchemas(PayloadSchemaRegistry) error
+	}); ok {
+		if err := schemaValidator.ValidateSchemas(schemas); err != nil {
+			return nil, err
+		}
+	}
+	return &CandidateDefinitionValidator{catalog: catalog, schemas: schemas, waits: waits}, nil
+}
+
+func (v *CandidateDefinitionValidator) ValidateCandidateWithRecordSchemas(definition contract.WorkflowDefinition, recordSchemas RecordTriggerSchemaRegistry) contract.ValidationResult {
+	if v == nil {
+		return contract.ValidationResult{Valid: false, Issues: []contract.ValidationIssue{{Path: "$", Code: "validator_unavailable", Detail: "workflow validation is unavailable"}}}
+	}
+	return validateCandidateDefinition(definition, v.catalog, v.schemas, v.waits, recordSchemas)
 }
 
 func (s *Service) SetModuleSnapshotLookup(lookup func(contract.TenantID) (contract.ModuleSnapshot, error)) {
@@ -108,7 +146,14 @@ func (s *Service) ValidateCandidateWithRecordSchemas(definition contract.Workflo
 	if s == nil || s.catalog == nil || s.schemas == nil {
 		return contract.ValidationResult{Valid: false, Issues: []contract.ValidationIssue{{Path: "$", Code: "validator_unavailable", Detail: "workflow validation is unavailable"}}}
 	}
-	result := ValidateDefinition(definition, s.catalog, s.schemas, s.waits)
+	return validateCandidateDefinition(definition, s.catalog, s.schemas, s.waits, recordSchemas)
+}
+
+func validateCandidateDefinition(definition contract.WorkflowDefinition, catalog ActionResolver, schemas PayloadSchemaRegistry, waits WaitFieldRegistry, recordSchemas RecordTriggerSchemaRegistry) contract.ValidationResult {
+	if catalog == nil || schemas == nil {
+		return contract.ValidationResult{Valid: false, Issues: []contract.ValidationIssue{{Path: "$", Code: "validator_unavailable", Detail: "workflow validation is unavailable"}}}
+	}
+	result := ValidateDefinition(definition, catalog, schemas, waits)
 	if recordSchemas != nil {
 		result.Issues = append(result.Issues, ValidateRecordTriggerSchema(definition.Trigger, recordSchemas)...)
 		if definition.Trigger != nil {
@@ -119,7 +164,7 @@ func (s *Service) ValidateCandidateWithRecordSchemas(definition contract.Workflo
 			}
 		}
 	}
-	fieldTypes, ok := s.schemas.(RecordFieldTypeRegistry)
+	fieldTypes, ok := schemas.(RecordFieldTypeRegistry)
 	if candidateFieldTypes, candidateOK := recordSchemas.(RecordFieldTypeRegistry); candidateOK {
 		fieldTypes, ok = candidateFieldTypes, true
 	}
@@ -128,6 +173,42 @@ func (s *Service) ValidateCandidateWithRecordSchemas(definition contract.Workflo
 	}
 	result.Valid = len(result.Issues) == 0
 	return result
+}
+
+// ActivateConfiguration installs only definitions that were validated as
+// part of a tenant configuration activation. The verified actor is retained
+// for audit, and the durable importer is called only after the config snapshot
+// has been applied to the tenant schema registry.
+func (s *Service) ActivateConfiguration(ctx context.Context, exec policy.Execution, definitions []contract.WorkflowDefinition) error {
+	if s == nil || ctx == nil || !exec.Valid() {
+		return contract.NewError(contract.CodeUnauthenticated, "verified configuration activation identity is required")
+	}
+	allowed, err := s.authorizer.CanManageWorkflowDefinitions(ctx, exec)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return contract.NewError(contract.CodePermissionDenied, "workflow definition access denied")
+	}
+	for _, definition := range definitions {
+		result := s.ValidateCandidate(definition)
+		if !result.Valid {
+			messages := make([]string, 0, len(result.Issues))
+			for _, issue := range result.Issues {
+				messages = append(messages, issue.Path+": "+issue.Detail)
+			}
+			return contract.NewError(contract.CodeValidationFailed, strings.Join(messages, "; "))
+		}
+	}
+	importer, ok := s.repository.(ConfigurationDefinitionImporter)
+	if !ok {
+		return contract.NewError(contract.CodeDependencyUnavailable, "durable workflow configuration importer is unavailable")
+	}
+	actor, err := contract.ParsePrincipalID(exec.Actor().PrincipalID)
+	if err != nil {
+		return err
+	}
+	return importer.PublishImportedBatch(ctx, exec.Tenant(), actor, definitions, s.now())
 }
 
 // Preview validates and simulates a record-triggered definition without
@@ -344,6 +425,25 @@ func (s *Service) AvailableActions() []ActionRegistration {
 		return nil
 	}
 	return s.catalog.Registrations()
+}
+
+// DescribePayloadSchema returns a copy of a registered schema document when
+// the tenant's schema registry supports discovery. Callers must still validate
+// all submitted payloads through the registry.
+func (s *Service) DescribePayloadSchema(ref contract.SchemaRef) (json.RawMessage, bool) {
+	const maxDescribedSchemaBytes = 64 << 10
+	if s == nil || s.schemas == nil || !s.schemas.Registered(ref) {
+		return nil, false
+	}
+	describer, ok := s.schemas.(PayloadSchemaDocumentProvider)
+	if !ok {
+		return nil, false
+	}
+	document, found := describer.Describe(ref)
+	if !found || len(document) == 0 || len(document) > maxDescribedSchemaBytes || !json.Valid(document) {
+		return nil, false
+	}
+	return append(json.RawMessage(nil), document...), true
 }
 
 func (s *Service) authorizeManagement(ctx context.Context, exec policy.Execution) error {

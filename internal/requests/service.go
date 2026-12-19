@@ -68,6 +68,10 @@ type WorkflowSubmissionAuthorizer interface {
 	WorkflowSubmission(context.Context, policy.Execution, contract.SubmitRequest, contract.RequestSource) (SubmissionAuthorization, error)
 }
 
+type WorkflowApprovalAvailabilityProvider interface {
+	WorkflowApprovalAvailability(context.Context, policy.Execution, string, string) (bool, error)
+}
+
 type Projector interface {
 	Request(context.Context, policy.Execution, RequestRecord) (contract.RequestView, error)
 	History(context.Context, policy.Execution, RequestRecord, contract.RequestHistoryEntry) (contract.RequestHistoryEntry, error)
@@ -105,6 +109,21 @@ func (s *Service) Submit(ctx context.Context, exec policy.Execution, cmd contrac
 		return contract.RequestView{}, err
 	}
 	return s.projector.Request(ctx, exec, stored)
+}
+
+// InspectWorkflowApprovalAvailability delegates to a domain authorizer when it
+// can provide a tenant-scoped advisory for this policy. The returned supported
+// flag lets generic tenants omit the hint entirely.
+func (s *Service) InspectWorkflowApprovalAvailability(ctx context.Context, exec policy.Execution, subjectKind, policyID string) (available bool, supported bool, err error) {
+	if s == nil || s.authorizer == nil {
+		return false, false, nil
+	}
+	provider, ok := s.authorizer.(WorkflowApprovalAvailabilityProvider)
+	if !ok {
+		return false, false, nil
+	}
+	available, err = provider.WorkflowApprovalAvailability(ctx, exec, subjectKind, policyID)
+	return available, true, err
 }
 
 // PrepareSubmit performs the same policy and subject checks as Submit and
@@ -771,6 +790,24 @@ func validateAuthorizedAssignment(requested *contract.AssignmentSpec, authorizat
 	}
 	if requested.Mode != authorization.AssignmentMode {
 		return contract.NewError(contract.CodePermissionDenied, "requested assignment mode is not authorized")
+	}
+	// Trusted domain authorizers may expand configured role targets into the
+	// current eligible user assignments. The authorizer, not workflow JSON,
+	// determines the resulting user set.
+	roleTargets := false
+	for _, target := range requested.Assignees {
+		roleTargets = roleTargets || target.Kind == contract.AssigneeRole
+	}
+	if roleTargets {
+		if len(authorization.Assignments) == 0 {
+			return contract.NewError(contract.CodePermissionDenied, "requested role assignment has no authorized active users")
+		}
+		for _, assignment := range authorization.Assignments {
+			if assignment.Principal == "" || assignment.OriginalTarget.Kind != contract.AssigneeUser || assignment.OriginalTarget.ID != string(assignment.Principal) {
+				return contract.NewError(contract.CodePermissionDenied, "requested assignments do not match authorized targets")
+			}
+		}
+		return nil
 	}
 	requestedTargets := make(map[contract.Assignee]struct{}, len(requested.Assignees))
 	for _, target := range requested.Assignees {

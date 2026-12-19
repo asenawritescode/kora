@@ -190,7 +190,7 @@ func DecodeWorkflowDefinition(data []byte) (contract.WorkflowDefinition, error) 
 
 // ValidateDefinition rejects malformed or unsafe graphs before they can be
 // published. It does not mutate the definition or resolve runtime effects.
-func ValidateDefinition(def contract.WorkflowDefinition, catalog *Catalog, schemas PayloadSchemaRegistry, waits WaitFieldRegistry) contract.ValidationResult {
+func ValidateDefinition(def contract.WorkflowDefinition, catalog ActionResolver, schemas PayloadSchemaRegistry, waits WaitFieldRegistry) contract.ValidationResult {
 	issues := make([]contract.ValidationIssue, 0)
 	add := func(path, code, detail string) {
 		if len(issues) < 100 {

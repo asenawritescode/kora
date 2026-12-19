@@ -56,6 +56,8 @@ components:
     position: 1
     bindings:
       submit_operation_ref: pos.core~pos.checkout~record_sale
+      begin_payment_operation_ref: pos.core~pos.checkout~begin_payment_sale
+      settle_payment_operation_ref: pos.core~pos.checkout~settle_payment_sale
       methods: "literal:Cash,Mobile Money"
       quick_cash: "literal:500,1000,2000"
     context:

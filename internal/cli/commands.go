@@ -50,7 +50,7 @@ var serveCmd = &cobra.Command{
 var migrateCmd = &cobra.Command{
 	Use:   "migrate",
 	Short: "Apply schema migrations",
-	Long:  `Apply pending schema migrations for one or all sites.`,
+	Long:  `Apply pending schema migrations for one or all sites. Use --check for a read-only comparison against active versioned DocTypes.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMigrate(cmd.Context())
 	},

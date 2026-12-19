@@ -805,6 +805,7 @@ func RegisterPublicRoutesOnGroupWithRuntimeServices(apiGroup *gin.RouterGroup, r
 	apiGroup.POST("/webhooks/mpesa/stk", handler.HandleMPesaSTKCallback)
 	apiGroup.POST("/webhooks/mpesa/stk/:token", handler.HandleMPesaSTKCallback)
 	apiGroup.POST("/webhooks/payments/:provider/:token", handler.HandlePaymentCallback)
+	apiGroup.POST("/webhooks/payment-service", handler.HandlePaymentServiceCallback)
 }
 
 // RouteOptions carries the optional dependencies of RegisterRoutesOnGroup. The
@@ -907,6 +908,7 @@ func RegisterRoutesOnGroup(apiGroup *gin.RouterGroup, registry *doctype.Registry
 	apiGroup.GET("/print-formats", NewPrintListHandler(handler.PrintSource))
 	apiGroup.GET("/print-formats/:format_name", NewPrintMetaHandler(handler.PrintSource))
 	apiGroup.POST("/payments", handler.HandlePaymentRequest)
+	apiGroup.POST("/payments/links", handler.HandlePaymentLinkCreate)
 	apiGroup.GET("/payments/:id", handler.HandlePaymentGet)
 
 	resource := apiGroup.Group("/resource")

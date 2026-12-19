@@ -3,11 +3,14 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/asenawritescode/kora/internal/configstore"
+	kdb "github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/doctype"
 	"github.com/gin-gonic/gin"
 )
@@ -114,6 +117,25 @@ func TestPageManifestEquivalent_UsesSemanticNormalization(t *testing.T) {
 	}
 }
 
+func TestPageManifestDraftRejectsChangedConfigHead(t *testing.T) {
+	_, _, mock, sqlDB := setupTestHandler(t)
+	defer sqlDB.Close()
+	store := configstore.NewStore(sqlDB, &kdb.PostgresDialect{})
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM _kora_config_version WHERE site = \$1 AND status IN \('Draft', 'Active'\).*FOR UPDATE`).
+		WithArgs("tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("head-2"))
+	mock.ExpectRollback()
+
+	_, _, err := savePageManifestDraft(store, "tenant-a", "admin", "Update page", "head-1", "active-1", &doctype.ConfigSnapshot{})
+	if !errors.Is(err, errPageManifestConfigHeadChanged) {
+		t.Fatalf("stale page manifest save error = %v, want config-head conflict", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
 func TestHandleSystemPageManifestUpdate_NoOpDoesNotCreateVersion(t *testing.T) {
 	handler, _, mock, sqlDB := setupTestHandler(t)
 	gin.SetMode(gin.TestMode)
@@ -149,18 +171,21 @@ func TestHandleSystemPageManifestUpdate_NoOpDoesNotCreateVersion(t *testing.T) {
 		},
 	}
 
-	configBytes, err := json.Marshal(requestManifest)
+	configSnapshot := doctype.ToSExpr(&doctype.ConfigSnapshot{
+		AccessConfigPresent: true,
+		Views:               []*doctype.View{requestManifest.ToView()},
+	})
+	requestBody, err := json.Marshal(requestManifest)
 	if err != nil {
 		t.Fatalf("marshal request manifest: %v", err)
 	}
-
-	mock.ExpectQuery("SELECT name, route, type, layout, label, module, source_doctype,\\s+public_enabled, public_components, public_allow_mutations, config_json\\s+FROM _kora_view WHERE name = \\? AND \\(site = \\? OR site = ''\\)").
-		WithArgs("demos-table", "sync").
-		WillReturnRows(ginRowsForPageManifest("demos-table", "/demos", "table", "tenant.workspace", string(configBytes)))
+	mock.ExpectQuery("SELECT id, config, status, COALESCE\\(base_version_id, ''\\) FROM _kora_config_version").
+		WithArgs("sync").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).AddRow("active-1", configSnapshot, "Active", ""))
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodPut, "/api/v1/system/page-manifests/demos-table", bytes.NewBuffer(configBytes))
+	c.Request = httptest.NewRequest(http.MethodPut, "/api/v1/system/page-manifests/demos-table", bytes.NewReader(requestBody))
 	c.Params = gin.Params{{Key: "name", Value: "demos-table"}}
 	c.Set("site_name", "sync")
 	c.Set("site_db", sqlDB)
@@ -188,11 +213,4 @@ func TestHandleSystemPageManifestUpdate_NoOpDoesNotCreateVersion(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet sqlmock expectations: %v", err)
 	}
-}
-
-func ginRowsForPageManifest(name, route, layout, module, configJSON string) *sqlmock.Rows {
-	return sqlmock.NewRows([]string{
-		"name", "route", "type", "layout", "label", "module", "source_doctype",
-		"public_enabled", "public_components", "public_allow_mutations", "config_json",
-	}).AddRow(name, route, "page_manifest", layout, name, module, "", 0, nil, 0, configJSON)
 }

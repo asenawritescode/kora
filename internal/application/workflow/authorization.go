@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	DefinitionResource = "Workflow Definition"
-	InstanceResource   = "Workflow Instance"
+	DefinitionResource = doctype.WorkflowDefinitionPermissionResource
+	InstanceResource   = doctype.WorkflowInstancePermissionResource
 )
 
 // Authorizer evaluates every decision against live tenant membership. It

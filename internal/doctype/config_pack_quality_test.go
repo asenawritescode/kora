@@ -113,7 +113,10 @@ func auditConfigPack(t *testing.T, root string) {
 		if permission.Role != AdminRole && !roleNames[permission.Role] {
 			t.Errorf("permission references unknown role %q", permission.Role)
 		}
-		if !doctypeNames[permission.Doctype] && !strings.HasPrefix(permission.Doctype, "module.") {
+		// Durable workflow definitions and instances are Engine-managed API
+		// resources. Their grants are versioned with tenant configuration even
+		// though they do not have user-authored DocType schemas.
+		if !doctypeNames[permission.Doctype] && !strings.HasPrefix(permission.Doctype, "module.") && !IsEngineManagedPermissionResource(permission.Doctype) {
 			t.Errorf("permission references unknown doctype %q", permission.Doctype)
 		}
 	}

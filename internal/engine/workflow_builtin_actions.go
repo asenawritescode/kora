@@ -36,6 +36,28 @@ func builtinWorkflowSchema(ref contract.SchemaRef) bool {
 	return ref == emailWorkflowInputSchema || ref == emailWorkflowOutputSchema || ref == statusWorkflowInputSchema || ref == statusWorkflowOutputSchema || ref == notificationWorkflowInputSchema || ref == notificationWorkflowOutputSchema
 }
 
+// builtinWorkflowSchemaDocument provides the UI with the same bounded shape
+// the built-in validator accepts. Semantic checks such as field membership,
+// channel availability, and status transitions remain server-side validation.
+func builtinWorkflowSchemaDocument(ref contract.SchemaRef) json.RawMessage {
+	switch ref {
+	case emailWorkflowInputSchema:
+		return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["recipient_field","subject","message"],"properties":{"recipient_field":{"type":"string"},"subject":{"type":"string","maxLength":200},"message":{"type":"string","maxLength":8192}}}`)
+	case emailWorkflowOutputSchema:
+		return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["sent"],"properties":{"sent":{"type":"boolean"}}}`)
+	case statusWorkflowInputSchema:
+		return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["state_field","initial_state","transition_action","from","to"],"properties":{"state_field":{"type":"string"},"initial_state":{"type":"string"},"transition_action":{"type":"string"},"from":{"type":"string"},"to":{"type":"string"},"allowed_roles":{"type":"array","items":{"type":"string"}},"required_fields":{"type":"array","items":{"type":"string"}},"condition":{"type":"string"},"doc_status":{"type":"integer"}}}`)
+	case statusWorkflowOutputSchema:
+		return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["doctype","name","document","operation_id"],"properties":{"doctype":{"type":"string"},"name":{"type":"string"},"document":{"type":"object"},"operation_id":{"type":"string"}}}`)
+	case notificationWorkflowInputSchema:
+		return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["channel","recipient_fields","state_field","subject","message"],"properties":{"channel":{"type":"string","enum":["in_app","email","both"]},"recipient_fields":{"type":"array","minItems":1,"items":{"type":"string"}},"state_field":{"type":"string"},"subject":{"type":"string","maxLength":200},"message":{"type":"string","maxLength":8192}}}`)
+	case notificationWorkflowOutputSchema:
+		return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["delivered"],"properties":{"delivered":{"type":"integer","minimum":1}}}`)
+	default:
+		return nil
+	}
+}
+
 func isWorkflowEmailField(field *doctype.Field) bool {
 	return field != nil && (field.Fieldtype == "Email" || (strings.EqualFold(field.Fieldtype, "Data") && strings.EqualFold(strings.TrimSpace(field.Options), "Email")))
 }
@@ -289,7 +311,7 @@ func (a recordNotificationWorkflowAction) deliverNotification(ctx context.Contex
 func statusWorkflowRegistration() workflow.ActionRegistration {
 	return workflow.ActionRegistration{Key: workflow.ActionKey{Name: "record.update_status", Version: 1}, Class: workflow.ActionLocal,
 		InputSchema: statusWorkflowInputSchema, OutputSchema: statusWorkflowOutputSchema,
-		RequiredGrant: policy.Grant{Resource: "workflow.status", Operation: "submit"}}
+		RequiredGrant: policy.Grant{Resource: "workflow.status", Operation: "submit"}, AdvancesSubjectRevision: true}
 }
 
 func statusWorkflowOperation(_ context.Context, action workflow.ActionContext, input workflow.ActionInput) (kernel.Operation, error) {

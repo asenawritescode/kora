@@ -2,15 +2,18 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/asenawritescode/kora/contract"
 	"github.com/asenawritescode/kora/internal/doctype"
 	"github.com/asenawritescode/kora/internal/plugin"
+	"github.com/asenawritescode/kora/internal/workflow"
 	"github.com/gin-gonic/gin"
 )
 
@@ -99,6 +102,111 @@ func TestConfigurationCheckRejectsOversizedBody(t *testing.T) {
 				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, http.StatusRequestEntityTooLarge, recorder.Body.String())
 			}
 		})
+	}
+}
+
+func TestConfigurationCheckFailsClosedWhenVersionStoreIsUnavailable(t *testing.T) {
+	handler, reg, mock, database := setupTestHandler(t)
+	defer database.Close()
+	mock.ExpectQuery(`SELECT id, config, status, COALESCE\(base_version_id, ''\) FROM _kora_config_version`).
+		WithArgs("test.local").WillReturnError(errors.New("version store unavailable"))
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/system/config/validate", strings.NewReader(`{"proposal_id":"check","doctypes":[{"name":"Task","module":"Test","fields":[{"fieldname":"title","fieldtype":"Data"}]}]}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	injectContext(ctx)
+	injectDB(ctx, database, reg)
+	handler.HandleConfigurationValidate(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("configuration check returned HTTP %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		Data ConfigurationCheckResult `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal("decode configuration check:", err)
+	}
+	if response.Data.Valid || !strings.Contains(strings.Join(response.Data.Errors, " "), "unable to load the current configuration version") {
+		t.Fatalf("configuration check did not fail closed: %+v", response.Data)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal("unmet SQL expectations:", err)
+	}
+}
+
+func TestConfigurationCheckAcceptsExplicitDoctypeUpdate(t *testing.T) {
+	handler, reg, mock, database := setupTestHandler(t)
+	defer database.Close()
+	existing := reg.Get("TestDoc")
+	existing.Module = "Tests"
+	active := doctype.ToSExpr(&doctype.ConfigSnapshot{DocTypes: []*doctype.DocType{existing}, Roles: []*doctype.Role{{Name: doctype.AdminRole}}, AccessConfigPresent: true})
+	mock.ExpectQuery(`SELECT id, config, status, COALESCE\(base_version_id, ''\) FROM _kora_config_version`).WithArgs("test.local").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).AddRow("active-1", active, "Active", ""))
+	body := `{"proposal_id":"validate-edit","updated_doctypes":[{"name":"TestDoc","module":"Tests","fields":[{"fieldname":"title","fieldtype":"Data","label":"Title"},{"fieldname":"description","fieldtype":"Data","label":"Description"}]}]}`
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/system/config/validate", strings.NewReader(body))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	injectContext(ctx)
+	injectDB(ctx, database, reg)
+	handler.HandleConfigurationValidate(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("configuration check returned HTTP %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		Data ConfigurationCheckResult `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Data.Valid || len(response.Data.Conflicts) != 0 || len(response.Data.Errors) != 0 {
+		t.Fatalf("explicit update was not accepted by configuration validation: %#v", response.Data)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConfigurationCheckValidatesWorkflowOnlyDrafts(t *testing.T) {
+	handler, reg, mock, database := setupTestHandler(t)
+	defer database.Close()
+	reg.Register(&doctype.DocType{Name: "Task", Fields: []doctype.Field{{Fieldname: "title", Fieldtype: "Data"}}})
+	catalog := workflow.NewCatalog()
+	if err := catalog.Freeze(); err != nil {
+		t.Fatal(err)
+	}
+	definitions, err := workflow.NewService(&apiWorkflowDefinitionRepository{}, apiWorkflowAuthorizer{}, catalog, apiWorkflowSchemas{}, apiWorkflowWaits{}, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.RuntimeServices = NewSiteRuntimeServices()
+	handler.RuntimeServices.Replace("test.local", SiteRuntimeService{WorkflowDefinitions: definitions})
+	active := doctype.ToSExpr(&doctype.ConfigSnapshot{Roles: []*doctype.Role{{Name: doctype.AdminRole}}, AccessConfigPresent: true})
+	mock.ExpectQuery(`SELECT id, config, status, COALESCE\(base_version_id, ''\) FROM _kora_config_version`).
+		WithArgs("test.local").WillReturnRows(sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).AddRow("active-1", active, "Active", ""))
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/system/config/validate", strings.NewReader(`{"proposal_id":"workflow-edit","workflow_definitions":[{"id":"task-notify","version":1,"entry":"finish","trigger":{"kind":"record.created","table":"Task"},"steps":[{"id":"finish","kind":"end","end":{"outcome":"complete"}}]}]}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	injectContext(ctx)
+	injectDB(ctx, database, reg)
+	handler.HandleConfigurationValidate(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("workflow-only configuration check returned HTTP %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		Data ConfigurationCheckResult `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal("decode configuration check:", err)
+	}
+	if !response.Data.Valid || response.Data.BaseConfigVersion != "active-1" {
+		t.Fatalf("workflow-only configuration check = %+v", response.Data)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal("unmet SQL expectations:", err)
 	}
 }
 
@@ -277,9 +385,9 @@ func TestConfigurationDraftCanReuseIdenticalExistingDocType(t *testing.T) {
 		Fields: []doctype.Field{{Fieldname: "title", Fieldtype: "Data", Label: "Title"}},
 	})
 
-	currentSnapshot := doctype.ToSExpr(&doctype.ConfigSnapshot{DocTypes: []*doctype.DocType{reg.Get("TestDoc")}})
-	mock.ExpectQuery(`SELECT id, config FROM _kora_config_version WHERE site = \? AND status IN \('Draft', 'Active'\)`).
-		WithArgs("test.local").WillReturnRows(sqlmock.NewRows([]string{"id", "config"}).AddRow("cv-test-1", currentSnapshot))
+	currentSnapshot := doctype.ToSExpr(&doctype.ConfigSnapshot{DocTypes: []*doctype.DocType{reg.Get("TestDoc")}, Roles: []*doctype.Role{{Name: doctype.AdminRole}}, AccessConfigPresent: true})
+	mock.ExpectQuery(`SELECT id, config, status, COALESCE\(base_version_id, ''\) FROM _kora_config_version WHERE site = \? AND status IN \('Draft', 'Active'\)`).
+		WithArgs("test.local").WillReturnRows(sqlmock.NewRows([]string{"id", "config", "status", "base_version_id"}).AddRow("cv-test-1", currentSnapshot, "Active", ""))
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT COALESCE\(MAX\(version\), 0\) FROM _kora_config_version WHERE site = \?`).
 		WithArgs("test.local").WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(1))
@@ -344,5 +452,17 @@ func TestConfigurationCheckAllowsDocTypeThatSharesANameWithRole(t *testing.T) {
 	messages = validateCandidateDocTypeReferences([]*doctype.DocType{activity}, roles, existing)
 	if len(messages) != 0 {
 		t.Fatalf("valid existing DocType target was rejected because it shares a role name: %v", messages)
+	}
+}
+
+func TestConfigurationPermissionsAcceptEngineManagedWorkflowResources(t *testing.T) {
+	req := DraftConfigurationRequest{Permissions: []*DraftPermission{
+		{Permission: doctype.Permission{Doctype: doctype.WorkflowDefinitionPermissionResource, Role: "Requester", Read: true}},
+		{Permission: doctype.Permission{Doctype: doctype.WorkflowInstancePermissionResource, Role: "Requester", Create: true}},
+		{Permission: doctype.Permission{Doctype: "Unregistered Resource", Role: "Requester", Read: true}},
+	}}
+	messages, _ := validateConfigurationCandidateRules(req, nil, nil, &Handler{})
+	if len(messages) != 1 || !strings.Contains(messages[0], `permission references unknown DocType "Unregistered Resource"`) {
+		t.Fatalf("engine-managed workflow resources were not accepted while unknown resources remained rejected: %v", messages)
 	}
 }

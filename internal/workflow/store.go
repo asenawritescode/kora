@@ -95,19 +95,21 @@ type PreviewHistoryRepository interface {
 
 type StepCommit struct {
 	Claim       Claim
+	ActorID     string
 	ExecutionID string
 	Attempt     uint8
 	// AttemptStarted indicates an external attempt row was durably created
 	// before the side effect began; commit must finalize that exact row.
-	AttemptStarted bool
-	IdempotencyKey contract.IdempotencyKey
-	Status         contract.InstanceStatus
-	NextStep       contract.StepID
-	NextWakeAt     *time.Time
-	EventWait      *EventWaitSubscription
-	Result         ActionResult
-	Failure        string
-	Events         []contract.EventEnvelope
+	AttemptStarted  bool
+	IdempotencyKey  contract.IdempotencyKey
+	Status          contract.InstanceStatus
+	NextStep        contract.StepID
+	NextWakeAt      *time.Time
+	EventWait       *EventWaitSubscription
+	Result          ActionResult
+	Failure         string
+	SubjectRevision contract.Revision
+	Events          []contract.EventEnvelope
 }
 
 // EventWaitSubscription binds one event wait to the workflow subject. The
@@ -142,6 +144,13 @@ type ExecutionStore interface {
 	BeginExternalAttempt(context.Context, Claim, string, contract.IdempotencyKey, *contract.PinnedDispatch) (*contract.PinnedDispatch, error)
 	CommitStep(context.Context, StepCommit) error
 	Release(context.Context, Claim) error
+}
+
+// FailedClaimReleaser persists a delayed retry when a claimed step cannot
+// commit. Implementations should keep the instance tenant scoped and expose
+// the retry in workflow history.
+type FailedClaimReleaser interface {
+	ReleaseFailed(context.Context, Claim, string) error
 }
 
 // PinnedCapabilityAttemptStore atomically persists the provider pin and its

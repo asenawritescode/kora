@@ -18,15 +18,19 @@ func (a testDefinitionAuthorizer) CanManageWorkflowDefinitions(context.Context, 
 }
 
 type testDefinitionRepository struct {
-	called     bool
-	tenant     contract.TenantID
-	actor      contract.PrincipalID
-	key        contract.IdempotencyKey
-	definition contract.WorkflowDefinition
-	now        time.Time
-	stored     contract.WorkflowDefinition
-	storedRef  contract.DefinitionVersionRef
-	previews   []PreviewRun
+	called         bool
+	tenant         contract.TenantID
+	actor          contract.PrincipalID
+	key            contract.IdempotencyKey
+	definition     contract.WorkflowDefinition
+	now            time.Time
+	stored         contract.WorkflowDefinition
+	storedRef      contract.DefinitionVersionRef
+	previews       []PreviewRun
+	imported       []contract.WorkflowDefinition
+	importedTenant contract.TenantID
+	importedActor  contract.PrincipalID
+	importedAt     time.Time
 }
 
 type inputOnlySchemas struct{ testSchemas }
@@ -84,6 +88,12 @@ func (r *testDefinitionRepository) HasSuccessfulPreview(_ context.Context, _ con
 		}
 	}
 	return false, nil
+}
+
+func (r *testDefinitionRepository) PublishImportedBatch(_ context.Context, tenant contract.TenantID, actor contract.PrincipalID, definitions []contract.WorkflowDefinition, now time.Time) error {
+	r.importedTenant, r.importedActor, r.importedAt = tenant, actor, now
+	r.imported = append([]contract.WorkflowDefinition(nil), definitions...)
+	return nil
 }
 
 type testInstanceRepository struct {
@@ -168,6 +178,38 @@ func TestServicePublishesValidatedDefinitionUsingVerifiedIdentity(t *testing.T) 
 	}
 	if !repo.called || repo.tenant != "stable-tenant-1" || repo.actor != "user-1" || repo.key != "publish-1" || !repo.now.Equal(now) || ref.DefinitionID != definition.ID {
 		t.Fatalf("publication did not preserve verified scope: repo=%+v ref=%+v", repo, ref)
+	}
+}
+
+func TestServiceActivatesConfigurationWorkflowsWithVerifiedTenantAndActor(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 30, 0, 0, time.UTC)
+	repo := &testDefinitionRepository{}
+	exec, err := policy.NewVerifiedExecution("stable-tenant-1", contract.ActorContext{PrincipalID: "config-admin", PrincipalType: contract.PrincipalHuman, Site: "tenant-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(repo, testDefinitionAuthorizer{allowed: true}, frozenTestCatalog(t), testSchemas{}, testWaits{}, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition := validTestDefinition()
+	if err := service.ActivateConfiguration(context.Background(), exec, []contract.WorkflowDefinition{definition}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.importedTenant != "stable-tenant-1" || repo.importedActor != "config-admin" || !repo.importedAt.Equal(now) || len(repo.imported) != 1 || repo.imported[0].ID != definition.ID {
+		t.Fatalf("configuration workflow import lost verified activation context: repo=%+v", repo)
+	}
+
+	deniedRepo := &testDefinitionRepository{}
+	denied, err := NewService(deniedRepo, testDefinitionAuthorizer{allowed: false}, frozenTestCatalog(t), testSchemas{}, testWaits{}, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := denied.ActivateConfiguration(context.Background(), exec, []contract.WorkflowDefinition{definition}); err == nil {
+		t.Fatal("unauthorized configuration workflow activation succeeded")
+	}
+	if len(deniedRepo.imported) != 0 {
+		t.Fatal("unauthorized workflow configuration reached persistence")
 	}
 }
 

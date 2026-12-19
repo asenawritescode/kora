@@ -50,6 +50,7 @@ type ResponseContext struct {
 	PolicyID      string
 	Subject       *contract.SubjectRef
 	SubjectDigest string
+	Source        *contract.RequestSource
 }
 
 // Context returns a copied immutable view of the request bound to this
@@ -63,8 +64,13 @@ func (p *PreparedResponse) Context() (ResponseContext, bool) {
 		copy := *p.change.Request.Subject
 		subject = &copy
 	}
+	var source *contract.RequestSource
+	if p.change.Request.Source != nil {
+		copy := *p.change.Request.Source
+		source = &copy
+	}
 	return ResponseContext{Tenant: p.change.Request.Tenant, RequestID: p.change.Request.ID, Kind: p.change.Request.Kind,
-		PolicyID: p.change.Request.PolicyID, Subject: subject, SubjectDigest: p.change.Request.SubjectDigest}, true
+		PolicyID: p.change.Request.PolicyID, Subject: subject, SubjectDigest: p.change.Request.SubjectDigest, Source: source}, true
 }
 
 // ReplayReceipt reports a previously committed result after the service has

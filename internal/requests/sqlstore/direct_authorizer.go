@@ -22,6 +22,14 @@ type DirectTaskAuthorizer struct {
 	dialect  db.QueryDialect
 }
 
+// UserRoles is a live tenant membership snapshot used by domain-owned request
+// policies to resolve role assignees. Callers must recheck membership and
+// authorization when a response is submitted.
+type UserRoles struct {
+	Principal contract.PrincipalID
+	Roles     []string
+}
+
 func NewDirectTaskAuthorizer(database *sql.DB, dialect db.QueryDialect) (*DirectTaskAuthorizer, error) {
 	if database == nil || dialect == nil {
 		return nil, fmt.Errorf("direct task authorizer requires database and dialect")
@@ -234,6 +242,67 @@ func (a *DirectTaskAuthorizer) activeMembers(ctx context.Context, site string, p
 		return nil, fmt.Errorf("iterate direct task assignees: %w", err)
 	}
 	return active, nil
+}
+
+// UsersWithRoles returns enabled members whose current role set intersects
+// roles. The result is bounded and ordered for deterministic workflow
+// assignment creation. It does not itself authorize access to a business
+// subject; domain policy must apply that check before creating assignments.
+func (a *DirectTaskAuthorizer) UsersWithRoles(ctx context.Context, site string, roles []string, limit int) ([]UserRoles, error) {
+	if ctx == nil || site == "" || len(roles) == 0 || limit < 1 || limit > 500 {
+		return nil, contract.NewError(contract.CodeValidationFailed, "role member query is invalid")
+	}
+	wanted := make(map[string]struct{}, len(roles))
+	for _, role := range roles {
+		role = strings.TrimSpace(role)
+		if role == "" {
+			return nil, contract.NewError(contract.CodeValidationFailed, "role member query contains an empty role")
+		}
+		wanted[role] = struct{}{}
+	}
+	query := `SELECT name, COALESCE(roles, '') FROM _kora_user WHERE site = ? AND enabled = ? ORDER BY name LIMIT ?`
+	rows, err := a.database.QueryContext(ctx, db.Rebind(a.dialect, query), site, db.BoolParam(a.dialect, true), 10001)
+	if err != nil {
+		return nil, fmt.Errorf("resolve tenant role members: %w", err)
+	}
+	defer rows.Close()
+	users := make([]UserRoles, 0, limit)
+	seenMembers := 0
+	for rows.Next() {
+		seenMembers++
+		if seenMembers > 10000 {
+			return nil, contract.NewError(contract.CodeResourceExhausted, "tenant membership set exceeds role resolution limit")
+		}
+		var name, rawRoles string
+		if err := rows.Scan(&name, &rawRoles); err != nil {
+			return nil, fmt.Errorf("read tenant role member: %w", err)
+		}
+		memberRoles := make([]string, 0)
+		for _, role := range strings.Split(rawRoles, ",") {
+			role = strings.TrimSpace(role)
+			if role == "" {
+				continue
+			}
+			memberRoles = append(memberRoles, role)
+		}
+		matched := false
+		for _, role := range memberRoles {
+			if _, ok := wanted[role]; ok {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			users = append(users, UserRoles{Principal: contract.PrincipalID(name), Roles: memberRoles})
+			if len(users) > limit {
+				return nil, contract.NewError(contract.CodeResourceExhausted, "tenant role has more eligible members than the assignment limit")
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tenant role members: %w", err)
+	}
+	return users, nil
 }
 
 func (a *DirectTaskAuthorizer) authorizationRevisions(ctx context.Context) (contract.Revision, contract.Revision, error) {

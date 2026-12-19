@@ -1,0 +1,50 @@
+name: Service Request
+module: Service Desk
+title_field: subject
+search_fields: subject, requester
+sort_field: modified
+sort_order: DESC
+fields:
+  - fieldname: requester
+    fieldtype: User
+    label: Requester
+    reqd: true
+    in_list_view: true
+  - fieldname: subject
+    fieldtype: Data
+    label: Subject
+    reqd: true
+    in_list_view: true
+  - fieldname: description
+    fieldtype: Text
+    label: Description
+    reqd: true
+  - fieldname: priority
+    fieldtype: Select
+    label: Priority
+    options: |
+      Low
+      Normal
+      Urgent
+    default: Normal
+    reqd: true
+    in_list_view: true
+  - fieldname: status
+    fieldtype: Select
+    label: Status
+    options: |
+      Submitted
+      In Progress
+      Waiting
+      Completed
+      Closed
+    default: Submitted
+    reqd: true
+    in_list_view: true
+  - fieldname: due_date
+    fieldtype: Date
+    label: Due Date
+  - fieldname: items
+    fieldtype: Table
+    options: Request Item
+    label: Request Items

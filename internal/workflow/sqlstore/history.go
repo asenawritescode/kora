@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/asenawritescode/kora/contract"
@@ -19,7 +20,7 @@ func (s *InstanceStore) ListHistory(ctx context.Context, tenant contract.TenantI
 	if _, err := contract.ParseInstanceID(string(id)); err != nil {
 		return nil, err
 	}
-	rows, err := s.database.QueryContext(ctx, db.Rebind(s.dialect, `SELECT sequence,step_id,kind,status,detail,created_at FROM _kora_workflow_history WHERE tenant_id=? AND instance_id=? ORDER BY sequence DESC LIMIT ?`), string(tenant), string(id), limit)
+	rows, err := s.database.QueryContext(ctx, db.Rebind(s.dialect, `SELECT sequence,step_id,kind,status,actor_id,detail,created_at FROM _kora_workflow_history WHERE tenant_id=? AND instance_id=? ORDER BY sequence DESC LIMIT ?`), string(tenant), string(id), limit)
 	if err != nil {
 		return nil, fmt.Errorf("read workflow history: %w", err)
 	}
@@ -27,9 +28,13 @@ func (s *InstanceStore) ListHistory(ctx context.Context, tenant contract.TenantI
 	entries := make([]workflow.HistoryEntry, 0)
 	for rows.Next() {
 		var entry workflow.HistoryEntry
+		var actorID sql.NullString
 		var created any
-		if err := rows.Scan(&entry.Sequence, &entry.StepID, &entry.Kind, &entry.Status, &entry.Detail, &created); err != nil {
+		if err := rows.Scan(&entry.Sequence, &entry.StepID, &entry.Kind, &entry.Status, &actorID, &entry.Detail, &created); err != nil {
 			return nil, fmt.Errorf("scan workflow history: %w", err)
+		}
+		if actorID.Valid {
+			entry.ActorID = actorID.String
 		}
 		parsed, err := parseDBTime(created)
 		if err != nil {
@@ -45,6 +50,13 @@ func (s *InstanceStore) ListHistory(ctx context.Context, tenant contract.TenantI
 		entries[left], entries[right] = entries[right], entries[left]
 	}
 	return entries, nil
+}
+
+func nullableActorID(actorID string) any {
+	if actorID == "" {
+		return nil
+	}
+	return actorID
 }
 
 func (s *InstanceStore) ListRecentInstances(ctx context.Context, tenant contract.TenantID, limit uint16) ([]contract.WorkflowInstance, error) {

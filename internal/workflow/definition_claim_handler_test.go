@@ -215,7 +215,7 @@ func TestDefinitionClaimHandlerLoadsPinnedDefinitionAndCommitsExternalAction(t *
 	if err := handler.HandleClaim(context.Background(), claim); err != nil {
 		t.Fatal("handle pinned action claim:", err)
 	}
-	if !store.started || store.commit == nil || store.commit.Status != contract.InstanceReady || store.commit.NextStep != "done" || !store.commit.AttemptStarted {
+	if !store.started || store.commit == nil || store.commit.Status != contract.InstanceReady || store.commit.NextStep != "done" || !store.commit.AttemptStarted || store.commit.ActorID != "workflow-runtime" {
 		t.Fatalf("pinned action was not durably completed: started=%t commit=%+v", store.started, store.commit)
 	}
 }
@@ -230,7 +230,7 @@ func TestDefinitionClaimHandlerRoutesConditionAndCompletesEnd(t *testing.T) {
 	if err := conditionHandler.HandleClaim(context.Background(), claim); err != nil {
 		t.Fatal("handle condition:", err)
 	}
-	if store.commit == nil || store.commit.NextStep != "success" || store.commit.Status != contract.InstanceReady {
+	if store.commit == nil || store.commit.NextStep != "success" || store.commit.Status != contract.InstanceReady || store.commit.ActorID != "workflow-runtime" {
 		t.Fatalf("condition route = %+v", store.commit)
 	}
 
@@ -242,7 +242,7 @@ func TestDefinitionClaimHandlerRoutesConditionAndCompletesEnd(t *testing.T) {
 	if err := endHandler.HandleClaim(context.Background(), claim); err != nil {
 		t.Fatal("handle end:", err)
 	}
-	if store.commit == nil || store.commit.Status != contract.InstanceCompleted || store.commit.NextStep != "" || !json.Valid(store.commit.Result.Data) || len(store.commit.Events) != 1 || store.commit.Events[0].Type != "kora.workflow.completed" {
+	if store.commit == nil || store.commit.Status != contract.InstanceCompleted || store.commit.NextStep != "" || store.commit.ActorID != "workflow-runtime" || !json.Valid(store.commit.Result.Data) || len(store.commit.Events) != 1 || store.commit.Events[0].Type != "kora.workflow.completed" {
 		t.Fatalf("end transition = %+v", store.commit)
 	}
 }

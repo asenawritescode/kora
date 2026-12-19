@@ -105,6 +105,10 @@ type ProvisionTenant struct {
 	//contract:minLength=3
 	//contract:maxLength=254
 	BootstrapAdminEmail string `json:"bootstrap_admin_email"`
+	// BootstrapAdminFullName preserves the verified Cloud profile name for the
+	// passwordless Engine administrator created during provisioning.
+	//contract:maxLength=120
+	BootstrapAdminFullName string `json:"bootstrap_admin_full_name,omitempty"`
 	// BootstrapAdminSubject is the immutable Cloud user ID. Email is only a
 	// verified contact attribute and is never the principal key.
 	//contract:minLength=3
@@ -469,6 +473,9 @@ func ValidateProvisionTenant(cmd ProvisionTenant) error {
 	}
 	if len(cmd.BootstrapAdminEmail) < 3 || len(cmd.BootstrapAdminEmail) > 254 {
 		return fmt.Errorf("bootstrap administrator email must be between 3 and 254 bytes")
+	}
+	if utf8.RuneCountInString(cmd.BootstrapAdminFullName) > 120 {
+		return fmt.Errorf("bootstrap administrator name must be 120 characters or fewer")
 	}
 	if len(cmd.BootstrapAdminSubject) < 3 || len(cmd.BootstrapAdminSubject) > 160 {
 		return fmt.Errorf("bootstrap administrator Cloud subject must be between 3 and 160 bytes")

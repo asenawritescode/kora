@@ -29,7 +29,7 @@ func eventWaitFixture(t *testing.T, correlation string) (contract.WorkflowDefini
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(body)
-	event := contract.EventEnvelope{ID: "EVT-1", Type: "invoice.paid", Version: 1, Source: "engine", Site: "tenant-route", BusinessScope: contract.BusinessScope{TenantID: "tenant-a", Kind: contract.ScopeKindTenant}, OccurredAt: time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC), Data: json.RawMessage(`{"invoice_id":"` + correlation + `"}`)}
+	event := contract.EventEnvelope{ID: "EVT-1", Type: "invoice.paid", Version: 1, Source: "engine", Site: "tenant-route", Actor: contract.ActorContext{PrincipalID: "billing-provider", PrincipalType: contract.PrincipalService, Site: "tenant-route", AuthenticatedAt: time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)}, BusinessScope: contract.BusinessScope{TenantID: "tenant-a", Kind: contract.ScopeKindTenant}, OccurredAt: time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC), Data: json.RawMessage(`{"invoice_id":"` + correlation + `"}`)}
 	return definition, event, hex.EncodeToString(digest[:])
 }
 
@@ -61,7 +61,7 @@ func TestAcceptSignalAdvancesMatchingSubjectWaitAtomically(t *testing.T) {
 	mock.ExpectExec("UPDATE _kora_workflow_instance SET status='ready'.*").WithArgs("paid", "tenant-a", "instance-1", "wait", int64(4)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM _kora_workflow_process_timer WHERE tenant_id=? AND instance_id=? AND step_id=?")).WithArgs("tenant-a", "instance-1", "wait").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM _kora_workflow_subscription WHERE tenant_id=? AND instance_id=? AND step_id=?")).WithArgs("tenant-a", "instance-1", "wait").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO _kora_workflow_history .*").WithArgs("tenant-a", "instance-1", uint64(5), "wait", event.ID).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO _kora_workflow_history .*").WithArgs("tenant-a", "instance-1", uint64(5), "wait", "billing-provider", event.ID).WillReturnResult(sqlmock.NewResult(0, 1))
 	expectWorkflowSourceSequence(mock, event.Site, 1)
 	mock.ExpectExec("INSERT INTO _kora_outbox .*").WithArgs(sqlmock.AnyArg(), "tenant-route", int64(1), "kora.workflow.advanced", contract.CurrentVersion, "workflow_instance", "instance-1", sqlmock.AnyArg(), "pending", 0, databaseNow).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT IGNORE INTO _kora_workflow_signal_receipt .*").WithArgs("tenant-a", event.ID, "instance-1", true).WillReturnResult(sqlmock.NewResult(1, 1))

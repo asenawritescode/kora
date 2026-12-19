@@ -26,6 +26,8 @@ type managementDirectoryStub struct {
 	revision        uint64
 	revisionErr     error
 	revisionFn      func() uint64
+	page            []site.Descriptor
+	pageErr         error
 }
 
 type managementAdmissionStub struct {
@@ -53,6 +55,36 @@ func (s managementDirectoryStub) CurrentDirectoryRevisionContext(context.Context
 		return s.revisionFn(), s.revisionErr
 	}
 	return s.revision, s.revisionErr
+}
+func (s managementDirectoryStub) GetDirectoryDescriptorPageContext(context.Context, string, string, uint16) ([]site.Descriptor, error) {
+	return s.page, s.pageErr
+}
+
+func TestManagementDirectoryInventoryIsAuthenticatedBoundedAndRevisionConsistent(t *testing.T) {
+	directory := managementDirectoryStub{revision: 12, page: []site.Descriptor{{Version: 1, SiteID: "tenant-a", Aliases: []string{"tenant.example.test"}, Status: "active", ConfigRevision: 7, DataPlaneRef: "opaque-private-ref", RuntimeCellID: "internal-cell"}}}
+	router := managementInspectRouter(t, directory)
+	unauthorized := httptest.NewRecorder()
+	router.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/management/v2/directory/sites", nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized inventory status=%d", unauthorized.Code)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/management/v2/directory/sites?limit=1", nil)
+	request.Header.Set("Authorization", "Bearer separate-management-secret")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"directory_revision":12`) || !strings.Contains(response.Body.String(), `"site_id":"tenant-a"`) {
+		t.Fatalf("inventory response status=%d body=%s", response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "opaque-private-ref") || strings.Contains(response.Body.String(), "internal-cell") || strings.Contains(response.Body.String(), "data_plane_ref") {
+		t.Fatalf("directory inventory disclosed placement or data-plane references: %s", response.Body.String())
+	}
+	badLimit := httptest.NewRequest(http.MethodGet, "/api/management/v2/directory/sites?limit=501", nil)
+	badLimit.Header.Set("Authorization", "Bearer separate-management-secret")
+	invalid := httptest.NewRecorder()
+	router.ServeHTTP(invalid, badLimit)
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("oversized inventory limit status=%d", invalid.Code)
+	}
 }
 
 func managementInspectRouter(t *testing.T, directory ManagementDirectory) *gin.Engine {

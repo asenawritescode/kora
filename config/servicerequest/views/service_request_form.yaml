@@ -1,0 +1,14 @@
+name: Service Request Form
+route: /service-requests/new
+type: form
+layout: single
+label: New Service Request
+module: Service Desk
+source_doctype: Service Request
+components:
+  - id: request_form
+    type: record_form
+    region: main
+    label: Service Request
+    source_doctype: Service Request
+    position: 0

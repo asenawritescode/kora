@@ -14,6 +14,75 @@ func newMySQLDialect() db.Dialect {
 	return &db.MySQLDialect{}
 }
 
+func TestColumnTypeFamilyNormalizesSupportedDialectAliases(t *testing.T) {
+	tests := []struct {
+		actual string
+		want   string
+	}{
+		{actual: "VARCHAR(140)", want: "varchar"},
+		{actual: "character varying", want: "varchar"},
+		{actual: "BIGINT", want: "integer"},
+		{actual: "tinyint(1)", want: "boolean"},
+		{actual: "BOOLEAN", want: "boolean"},
+		{actual: "DECIMAL(21,9)", want: "decimal"},
+		{actual: "numeric", want: "decimal"},
+		{actual: "TIMESTAMP WITHOUT TIME ZONE", want: "timestamp"},
+		{actual: "datetime(6)", want: "timestamp"},
+		{actual: "JSONB", want: "json"},
+		{actual: "LONGTEXT", want: "text"},
+	}
+	for _, tt := range tests {
+		if got := columnTypeFamily(tt.actual); got != tt.want {
+			t.Errorf("columnTypeFamily(%q) = %q, want %q", tt.actual, got, tt.want)
+		}
+	}
+}
+
+func TestSameColumnTypeChecksLengthAndNumericPrecisionWhenAvailable(t *testing.T) {
+	tests := []struct {
+		expected string
+		actual   string
+		want     bool
+	}{
+		{expected: "VARCHAR(140)", actual: "character varying(140)", want: true},
+		{expected: "VARCHAR(140)", actual: "varchar(255)", want: false},
+		{expected: "VARCHAR(140)", actual: "character varying", want: true},
+		{expected: "DECIMAL(21,9)", actual: "numeric(21,9)", want: true},
+		{expected: "DECIMAL(21,9)", actual: "numeric(18,2)", want: false},
+		{expected: "DECIMAL(21,9)", actual: "numeric", want: true},
+		{expected: "VARCHAR(140)", actual: "TEXT", want: false},
+	}
+	for _, tt := range tests {
+		if got := sameColumnType(tt.expected, tt.actual); got != tt.want {
+			t.Errorf("sameColumnType(%q, %q) = %t, want %t", tt.expected, tt.actual, got, tt.want)
+		}
+	}
+}
+
+func TestInspectColumnMismatchesIncludesChildTableColumns(t *testing.T) {
+	parent := &doctype.DocType{Name: "Service Request", Fields: []doctype.Field{
+		{Fieldname: "items", Fieldtype: "Table", Options: "Request Item"},
+	}}
+	child := &doctype.DocType{Name: "Request Item", IsChildTable: true, Fields: []doctype.Field{
+		{Fieldname: "item_code", Fieldtype: "Data", Reqd: true},
+	}}
+	live := map[string]*TableInfo{
+		parent.RawChildTableName("items"): {Name: parent.RawChildTableName("items"), Columns: map[string]*ColumnInfo{
+			"item_code": {Name: "item_code", Type: "TEXT", Nullable: true},
+		}},
+	}
+
+	mismatches := inspectColumnMismatches([]*doctype.DocType{parent, child}, live, &db.MySQLDialect{})
+	if len(mismatches) != 2 {
+		t.Fatalf("mismatches = %#v, want type and nullability mismatch from child table", mismatches)
+	}
+	for _, mismatch := range mismatches {
+		if mismatch.Table != parent.RawChildTableName("items") || mismatch.Column != "item_code" {
+			t.Fatalf("unexpected child table mismatch: %#v", mismatch)
+		}
+	}
+}
+
 func TestComputeDiff_NewTable(t *testing.T) {
 	dialect := newMySQLDialect()
 	reg := doctype.NewRegistry()

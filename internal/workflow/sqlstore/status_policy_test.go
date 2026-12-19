@@ -34,6 +34,7 @@ func TestGetStatusPolicyInTxReadsPublishedStatusAction(t *testing.T) {
 	}
 	query := "SELECT d.definition_id,d.version,d.digest,d.definition_json FROM _kora_workflow_definition d INNER JOIN (SELECT definition_id,MAX(version) AS version FROM _kora_workflow_definition WHERE tenant_id=? GROUP BY definition_id) latest ON latest.definition_id=d.definition_id AND latest.version=d.version WHERE d.tenant_id=? ORDER BY d.definition_id"
 	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT 1 FROM _kora_workflow_config_activation WHERE tenant_id = ?")).WithArgs("tenant-a").WillReturnRows(sqlmock.NewRows([]string{"1"}))
 	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs("tenant-a", "tenant-a").WillReturnRows(sqlmock.NewRows([]string{"definition_id", "version", "digest", "definition_json"}).AddRow(string(definition.ID), int64(1), digest, body))
 	tx, err := database.BeginTx(context.Background(), nil)
 	if err != nil {
@@ -66,6 +67,7 @@ func TestGetStatusPolicyInTxRejectsTamperedDefinition(t *testing.T) {
 	body, _ := json.Marshal(definition)
 	query := "SELECT d.definition_id,d.version,d.digest,d.definition_json FROM _kora_workflow_definition d INNER JOIN (SELECT definition_id,MAX(version) AS version FROM _kora_workflow_definition WHERE tenant_id=? GROUP BY definition_id) latest ON latest.definition_id=d.definition_id AND latest.version=d.version WHERE d.tenant_id=? ORDER BY d.definition_id"
 	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT 1 FROM _kora_workflow_config_activation WHERE tenant_id = ?")).WithArgs("tenant-a").WillReturnRows(sqlmock.NewRows([]string{"1"}))
 	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs("tenant-a", "tenant-a").WillReturnRows(sqlmock.NewRows([]string{"definition_id", "version", "digest", "definition_json"}).AddRow(string(definition.ID), int64(1), "wrong-digest", body))
 	tx, err := database.BeginTx(context.Background(), nil)
 	if err != nil {

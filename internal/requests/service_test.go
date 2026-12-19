@@ -296,6 +296,22 @@ func TestSubmitAllowsServerPolicyToSupplyDirectAssignment(t *testing.T) {
 	}
 }
 
+func TestSubmitAllowsTrustedAuthorizerToExpandConfiguredRole(t *testing.T) {
+	exec := testExecution(t)
+	auth := &serviceTestAuthorizer{submission: SubmissionAuthorization{PolicyRevision: "1", MembershipRevision: "1", AssignmentMode: contract.AssignmentAny,
+		Assignments: []AssignmentRecord{{Principal: "agent-a", OriginalTarget: contract.Assignee{Kind: contract.AssigneeUser, ID: "agent-a"}, Stage: 1, Status: contract.AssignmentPending, AllowedResponses: []contract.ResponseKind{contract.ResponseComplete}}, {Principal: "agent-b", OriginalTarget: contract.Assignee{Kind: contract.AssigneeUser, ID: "agent-b"}, Stage: 1, Status: contract.AssignmentPending, AllowedResponses: []contract.ResponseKind{contract.ResponseComplete}}}}}
+	store := &serviceTestStore{}
+	svc := newTestService(t, store, auth, &serviceTestSchemas{})
+	cmd := contract.SubmitRequest{Meta: contract.CommandMeta{IdempotencyKey: "submit-role-key"}, Kind: contract.RequestTask, Title: "Work", Message: "Complete work",
+		Assignment: &contract.AssignmentSpec{Mode: contract.AssignmentAny, Assignees: []contract.Assignee{{Kind: contract.AssigneeRole, ID: "Service Agent"}}}}
+	if _, err := svc.Submit(context.Background(), exec, cmd); err != nil {
+		t.Fatal("Submit configured role expanded by trusted policy:", err)
+	}
+	if store.created == nil || len(store.created.Assignments) != 2 {
+		t.Fatalf("trusted role expansion was not persisted: %#v", store.created)
+	}
+}
+
 func TestSubmitRejectsChangedAuthorizedTargetOrMode(t *testing.T) {
 	for name, requested := range map[string]*contract.AssignmentSpec{
 		"target": {Mode: contract.AssignmentAny, Assignees: []contract.Assignee{{Kind: contract.AssigneeUser, ID: "charlie"}}},

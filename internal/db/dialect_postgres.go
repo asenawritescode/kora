@@ -71,7 +71,8 @@ func (d *PostgresDialect) LoadSchema(db *sql.DB, _ string) (*LiveSchema, error) 
 
 	// Read columns from INFORMATION_SCHEMA.
 	colRows, err := db.Query(`
-		SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+		SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT,
+			CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE
 		FROM INFORMATION_SCHEMA.COLUMNS
 		WHERE TABLE_SCHEMA = current_schema() AND TABLE_NAME LIKE 'tab%'
 		ORDER BY TABLE_NAME, ORDINAL_POSITION`)
@@ -83,8 +84,18 @@ func (d *PostgresDialect) LoadSchema(db *sql.DB, _ string) (*LiveSchema, error) 
 	for colRows.Next() {
 		var tableName, colName, colType, isNullable string
 		var colDefault sql.NullString
-		if err := colRows.Scan(&tableName, &colName, &colType, &isNullable, &colDefault); err != nil {
+		var charLength, numericPrecision, numericScale sql.NullInt64
+		if err := colRows.Scan(&tableName, &colName, &colType, &isNullable, &colDefault, &charLength, &numericPrecision, &numericScale); err != nil {
 			return nil, fmt.Errorf("scanning column: %w", err)
+		}
+		if charLength.Valid && strings.Contains(colType, "character varying") {
+			colType = fmt.Sprintf("character varying(%d)", charLength.Int64)
+		} else if numericPrecision.Valid && (colType == "numeric" || colType == "decimal") {
+			if numericScale.Valid {
+				colType = fmt.Sprintf("numeric(%d,%d)", numericPrecision.Int64, numericScale.Int64)
+			} else {
+				colType = fmt.Sprintf("numeric(%d)", numericPrecision.Int64)
+			}
 		}
 		table := schema.ensureTable(tableName)
 		table.Columns = append(table.Columns, LiveColumn{

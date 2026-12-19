@@ -1,10 +1,4 @@
-// Package doctype — computed field expression evaluation.
-//
-// Deprecation notice (Phase 1 of RFC-0001):
-// The expr-lang/expr evaluator and regex preprocessing in this file will be
-// replaced by the Zygomys Lisp sandbox (lisp.go) in a future release.
-// New computed field functions should be added to lisp.go, not here.
-// See docs/rfc-0001-lisp-embedding.md for the full migration plan.
+// Package doctype implements DocType definitions and computed field evaluation.
 package doctype
 
 import (

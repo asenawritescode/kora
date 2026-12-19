@@ -146,7 +146,7 @@ func (h *DefinitionClaimHandler) handleTimedWait(ctx context.Context, claim Clai
 		return contract.NewError(contract.CodeValidationFailed, "pinned workflow wait step has invalid timeout")
 	}
 	wake := time.Now().UTC().Add(time.Duration(step.Wait.TimeoutSeconds) * time.Second)
-	change, err := preparedTransition(claim, contract.InstanceWaiting, claim.StepID, ActionResult{}, "waiting")
+	change, err := h.prepareTransition(ctx, claim, contract.InstanceWaiting, claim.StepID, ActionResult{}, "waiting")
 	if err != nil {
 		return err
 	}
@@ -195,7 +195,7 @@ func (h *DefinitionClaimHandler) handleHumanWait(ctx context.Context, claim Clai
 		return fmt.Errorf("authorize workflow human request: %w", err)
 	}
 	change, err := withExternalActionEvent(StepCommit{
-		Claim: claim, ExecutionID: executionID, Attempt: claim.Attempt,
+		Claim: claim, ActorID: execution.Actor().PrincipalID, ExecutionID: executionID, Attempt: claim.Attempt,
 		IdempotencyKey: key, Status: contract.InstanceWaiting, NextStep: claim.StepID,
 		NextWakeAt: &dueAt,
 	}, "waiting")
@@ -245,13 +245,14 @@ func (h *DefinitionClaimHandler) handleAction(ctx context.Context, claim Claim, 
 				if commitErr != nil {
 					return errors.Join(err, commitErr)
 				}
+				change.ActorID = actionContext.Execution.Actor().PrincipalID
 				if commitErr := h.store.CommitStep(ctx, change); commitErr != nil {
 					return errors.Join(err, fmt.Errorf("persist local action failure outcome: %w", commitErr))
 				}
 				return nil
 			}
 			uncertain, eventErr := withExternalActionEvent(StepCommit{
-				Claim: claim, ExecutionID: identity, Attempt: claim.Attempt,
+				Claim: claim, ActorID: actionContext.Execution.Actor().PrincipalID, ExecutionID: identity, Attempt: claim.Attempt,
 				IdempotencyKey: idem, Status: contract.InstanceUncertain,
 				Failure: "local action transaction outcome could not be confirmed",
 			}, "outcome_unknown")
@@ -269,7 +270,7 @@ func (h *DefinitionClaimHandler) handleAction(ctx context.Context, claim Claim, 
 		}
 		if current.Revision == claim.Revision && current.CurrentStep == claim.StepID && current.Status == contract.InstanceRunning {
 			uncertain, eventErr := withExternalActionEvent(StepCommit{
-				Claim: claim, ExecutionID: identity, Attempt: claim.Attempt,
+				Claim: claim, ActorID: actionContext.Execution.Actor().PrincipalID, ExecutionID: identity, Attempt: claim.Attempt,
 				IdempotencyKey: idem, Status: contract.InstanceUncertain,
 				Failure: "local action returned without committing workflow progress",
 			}, "outcome_unknown")
@@ -287,6 +288,7 @@ func (h *DefinitionClaimHandler) handleAction(ctx context.Context, claim Claim, 
 	if change.ExecutionID != identity || change.IdempotencyKey != idem {
 		return contract.NewError(contract.CodeInternal, "workflow action identity derivation is inconsistent")
 	}
+	change.ActorID = actionContext.Execution.Actor().PrincipalID
 	if err := h.store.CommitStep(ctx, change); err != nil {
 		return fmt.Errorf("commit external workflow action: %w", err)
 	}
@@ -320,6 +322,10 @@ func localActionFailureCommit(claim Claim, executionID string, key contract.Idem
 	case LocalActionNotAppliedPermanent:
 		change.Status = contract.InstanceFailed
 		change.Failure = "local domain action was rejected before commit"
+		var commandErr *contract.Error
+		if errors.As(failure.Cause, &commandErr) && commandErr.Message != "" {
+			change.Failure += ": " + commandErr.Message
+		}
 	case LocalActionOutcomeUnknown:
 		change.Status = contract.InstanceUncertain
 		change.Failure = "local action commit outcome is unknown"
@@ -380,7 +386,7 @@ func (h *DefinitionClaimHandler) handleCondition(ctx context.Context, claim Clai
 	if value.Bool {
 		next = step.Condition.IfTrue
 	}
-	change, err := preparedTransition(claim, contract.InstanceReady, next, ActionResult{}, "advanced")
+	change, err := h.prepareTransition(ctx, claim, contract.InstanceReady, next, ActionResult{}, "advanced")
 	if err != nil {
 		return err
 	}
@@ -391,7 +397,7 @@ func (h *DefinitionClaimHandler) handleCondition(ctx context.Context, claim Clai
 }
 
 func (h *DefinitionClaimHandler) failCondition(ctx context.Context, claim Claim, reason string) error {
-	change, err := preparedTransition(claim, contract.InstanceFailed, "", ActionResult{}, "condition_failed")
+	change, err := h.prepareTransition(ctx, claim, contract.InstanceFailed, "", ActionResult{}, "condition_failed")
 	if err != nil {
 		return err
 	}
@@ -425,7 +431,7 @@ func (h *DefinitionClaimHandler) handleEnd(ctx context.Context, claim Claim, ste
 	if err != nil {
 		return fmt.Errorf("encode workflow end outcome: %w", err)
 	}
-	change, err := preparedTransition(claim, contract.InstanceCompleted, "", ActionResult{Data: result}, "completed")
+	change, err := h.prepareTransition(ctx, claim, contract.InstanceCompleted, "", ActionResult{Data: result}, "completed")
 	if err != nil {
 		return err
 	}
@@ -439,4 +445,17 @@ func preparedTransition(claim Claim, status contract.InstanceStatus, next contra
 	executionID, key := stableExternalActionIdentity(claim.Tenant, claim.InstanceID, claim.StepID)
 	change := StepCommit{Claim: claim, ExecutionID: executionID, Attempt: claim.Attempt, IdempotencyKey: key, Status: status, NextStep: next, Result: result}
 	return withExternalActionEvent(change, eventKind)
+}
+
+func (h *DefinitionClaimHandler) prepareTransition(ctx context.Context, claim Claim, status contract.InstanceStatus, next contract.StepID, result ActionResult, eventKind string) (StepCommit, error) {
+	change, err := preparedTransition(claim, status, next, result, eventKind)
+	if err != nil {
+		return StepCommit{}, err
+	}
+	if h != nil && h.identities != nil {
+		if execution, identityErr := h.identities.ForWorkflow(ctx, claim.Tenant, claim.InstanceID); identityErr == nil && execution.Valid() && execution.Tenant() == claim.Tenant && execution.Actor().PrincipalType == contract.PrincipalService {
+			change.ActorID = execution.Actor().PrincipalID
+		}
+	}
+	return change, nil
 }

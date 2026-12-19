@@ -119,7 +119,7 @@ func (s *ExecutionStore) ResumeDueTimedWaits(ctx context.Context, tenant contrac
 		if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `DELETE FROM _kora_workflow_subscription WHERE tenant_id=? AND instance_id=? AND step_id=?`), string(tenant), item.instanceID, item.stepID); err != nil {
 			return 0, fmt.Errorf("delete timed-out workflow event subscription: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id,instance_id,sequence,step_id,kind,status,actor_id,detail,created_at) VALUES (?,?,?,?,?,'ready',NULL,?,`+stamp+`)`), string(tenant), item.instanceID, sequence, item.stepID, "timeout", string(step.Wait.OnTimeout)); err != nil {
+		if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_history (tenant_id,instance_id,sequence,step_id,kind,status,actor_id,detail,created_at) VALUES (?,?,?,?,?,'ready',?,?,`+stamp+`)`), string(tenant), item.instanceID, sequence, item.stepID, "timeout", "kora-workflow-runtime", string(step.Wait.OnTimeout)); err != nil {
 			return 0, fmt.Errorf("record workflow timeout: %w", err)
 		}
 		data, err := json.Marshal(contract.WorkflowEventData{InstanceID: contract.InstanceID(item.instanceID), Revision: contract.Revision(fmt.Sprint(item.revision + 1)), ChangeKind: "timeout"})

@@ -44,6 +44,7 @@ type ConfigSnapshot struct {
 	DocTypes            []*DocType                             `json:"doctypes"`
 	Roles               []*Role                                `json:"roles"`
 	Permissions         []*Permission                          `json:"permissions"`
+	AccessConfigPresent bool                                   `json:"access_config_present,omitempty"`
 	WorkflowDefinitions []contract.WorkflowDefinition          `json:"workflow_definitions,omitempty"`
 	Views               []*View                                `json:"views,omitempty"`
 	RetiredViews        []string                               `json:"retired_views,omitempty"` // views pack.yaml retires; read only by the upgrade merge
@@ -184,4 +185,35 @@ func UpsertSnapshotDocType(snapshot *ConfigSnapshot, dt *DocType) {
 	sort.Slice(snapshot.DocTypes, func(i, j int) bool {
 		return snapshot.DocTypes[i].Name < snapshot.DocTypes[j].Name
 	})
+}
+
+// UpsertSnapshotRole inserts or replaces a role in a configuration snapshot.
+func UpsertSnapshotRole(snapshot *ConfigSnapshot, role *Role) {
+	for i, existing := range snapshot.Roles {
+		if existing != nil && existing.Name == role.Name {
+			snapshot.Roles[i] = role
+			sort.Slice(snapshot.Roles, func(i, j int) bool { return snapshot.Roles[i].Name < snapshot.Roles[j].Name })
+			return
+		}
+	}
+	snapshot.Roles = append(snapshot.Roles, role)
+	sort.Slice(snapshot.Roles, func(i, j int) bool { return snapshot.Roles[i].Name < snapshot.Roles[j].Name })
+}
+
+// RemoveSnapshotRole removes a role and its permission rows from a snapshot.
+func RemoveSnapshotRole(snapshot *ConfigSnapshot, name string) {
+	roles := snapshot.Roles[:0]
+	for _, role := range snapshot.Roles {
+		if role == nil || role.Name != name {
+			roles = append(roles, role)
+		}
+	}
+	snapshot.Roles = roles
+	permissions := snapshot.Permissions[:0]
+	for _, permission := range snapshot.Permissions {
+		if permission == nil || permission.Role != name {
+			permissions = append(permissions, permission)
+		}
+	}
+	snapshot.Permissions = permissions
 }

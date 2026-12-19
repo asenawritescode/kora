@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/doctype"
@@ -22,6 +24,8 @@ type RecordHistoryEntry struct {
 	Actor     string                     `json:"actor"`
 	Action    string                     `json:"action"`
 	CreatedAt string                     `json:"created_at"`
+	Summary   string                     `json:"summary,omitempty"`
+	Comment   string                     `json:"comment,omitempty"`
 	Changes   []RecordHistoryFieldChange `json:"changes"`
 }
 
@@ -136,5 +140,89 @@ func (h *Handler) HandleRecordHistory(c *gin.Context) {
 		internalError(c, "record history iteration failed", err)
 		return
 	}
+	// Approval decisions live in the durable request ledger rather than the
+	// document operation ledger. Project their sent and decision events into
+	// this record's activity only when the tenant has the request runtime.
+	services := RuntimeServiceForContext(c, h.RuntimeServices, c.GetString("site_name"))
+	if services.Requests != nil {
+		approvalEntries, err := loadApprovalRecordHistory(c, database, h.siteDialect(c), c.GetString("site_id"), dt.Name, docName, limit)
+		if err != nil {
+			internalError(c, "record approval history query failed", err)
+			return
+		}
+		entries = append(entries, approvalEntries...)
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		left, leftOK := parseRecordHistoryTime(entries[i].CreatedAt)
+		right, rightOK := parseRecordHistoryTime(entries[j].CreatedAt)
+		if leftOK && rightOK {
+			return left.After(right)
+		}
+		return entries[i].CreatedAt > entries[j].CreatedAt
+	})
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
 	c.JSON(http.StatusOK, Response{Data: entries})
+}
+
+func loadApprovalRecordHistory(c *gin.Context, database *sql.DB, dialect db.Dialect, tenantID, doctypeName, docName string, limit int) ([]RecordHistoryEntry, error) {
+	if tenantID == "" || database == nil {
+		return nil, nil
+	}
+	query := `SELECT h.actor_id, h.kind, h.response, h.comment, h.created_at, r.title, r.message
+		FROM _kora_request r
+		JOIN _kora_request_history h ON h.tenant_id = r.tenant_id AND h.request_id = r.id
+		WHERE r.tenant_id = ? AND r.subject_kind = ? AND r.subject_id = ? AND r.kind = 'approval'
+		AND h.kind IN ('created', 'responded')
+		ORDER BY h.created_at DESC, h.sequence DESC LIMIT ?`
+	rows, err := database.QueryContext(c.Request.Context(), db.Rebind(dialect, query), tenantID, doctypeName, docName, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	entries := make([]RecordHistoryEntry, 0)
+	for rows.Next() {
+		var actor, response, comment sql.NullString
+		var kind, createdAt, title, message string
+		if err := rows.Scan(&actor, &kind, &response, &comment, &createdAt, &title, &message); err != nil {
+			return nil, err
+		}
+		entry := RecordHistoryEntry{CreatedAt: createdAt, Changes: make([]RecordHistoryFieldChange, 0)}
+		if actor.Valid {
+			entry.Actor = actor.String
+		}
+		if comment.Valid {
+			entry.Comment = comment.String
+		}
+		switch {
+		case kind == "created":
+			entry.Action = "approval_requested"
+			entry.Summary = "Approval requested: " + title
+			entry.Comment = message
+		case kind == "responded" && response.Valid && response.String == "approve":
+			entry.Action = "approved"
+			entry.Summary = "Approved: " + title
+		case kind == "responded" && response.Valid && response.String == "reject":
+			entry.Action = "rejected"
+			entry.Summary = "Rejected: " + title
+		case kind == "responded" && response.Valid && response.String == "return_for_changes":
+			entry.Action = "returned_for_changes"
+			entry.Summary = "Returned for changes: " + title
+		default:
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	return entries, rows.Err()
+}
+
+func parseRecordHistoryTime(value string) (time.Time, bool) {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05"} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
 }

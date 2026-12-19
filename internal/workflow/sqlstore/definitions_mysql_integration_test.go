@@ -166,6 +166,102 @@ func TestMySQLDefinitionPublishIsImmutableTenantScopedAndIdempotent(t *testing.T
 	}
 }
 
+func TestMySQLConfigActivationReplacesTheActiveWorkflowSetAndCanRollback(t *testing.T) {
+	dsn := os.Getenv("KORA_TEST_DSN")
+	if dsn == "" {
+		dsn = "root:kora123@tcp(127.0.0.1:3306)/?parseTime=true&charset=utf8mb4"
+	}
+	root, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Ping(); err != nil {
+		_ = root.Close()
+		t.Skipf("MySQL unavailable: %v", err)
+	}
+	name := fmt.Sprintf("kora_workflow_set_%d", time.Now().UnixNano()%1_000_000_000)
+	if _, err := root.Exec("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); err != nil {
+		_ = root.Close()
+		t.Fatal("create isolated database:", err)
+	}
+	t.Cleanup(func() { _, _ = root.Exec("DROP DATABASE IF EXISTS `" + name + "`"); _ = root.Close() })
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DBName = name
+	database, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := NewDefinitionStore(database, db.Resolve("mysql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyStatements, err := DefinitionSchemaStatements(db.Resolve("mysql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range legacyStatements[:2] {
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			t.Fatal("create pre-activation workflow schema:", err)
+		}
+	}
+	if err := store.Ensure(ctx); err != nil {
+		t.Fatal("upgrade workflow definition schema:", err)
+	}
+	actor, now := contract.PrincipalID("config-admin"), time.Now().UTC().Truncate(time.Microsecond)
+	first := statusActionTestDefinition("service-request", "Service Request")
+	retired := contract.WorkflowDefinition{ID: "old-notification", Version: 1, Entry: "done", Steps: []contract.StepDefinition{{ID: "done", Kind: contract.StepEnd, End: &contract.EndSpec{Outcome: "retired"}}}}
+	if err := store.PublishImportedBatch(ctx, "tenant-a", actor, []contract.WorkflowDefinition{first, retired}, now); err != nil {
+		t.Fatal("activate initial workflow snapshot:", err)
+	}
+	next := contract.WorkflowDefinition{ID: "service-request", Version: 2, Entry: "done", Trigger: &contract.RecordTrigger{Kind: "record.updated", Table: "Service Request"}, Steps: []contract.StepDefinition{{ID: "done", Kind: contract.StepEnd, End: &contract.EndSpec{Outcome: "new"}}}}
+	if err := store.PublishImportedBatch(ctx, "tenant-a", actor, []contract.WorkflowDefinition{next}, now.Add(time.Second)); err != nil {
+		t.Fatal("activate workflow snapshot without retired definition:", err)
+	}
+	assertActive := func(want []contract.DefinitionVersionRef) {
+		t.Helper()
+		refs, err := store.ListLatestDefinitions(ctx, "tenant-a")
+		if err != nil {
+			t.Fatal("list active workflow definitions:", err)
+		}
+		if len(refs) != len(want) {
+			t.Fatalf("active workflow definitions=%+v, want %+v", refs, want)
+		}
+		for index, ref := range refs {
+			if ref.DefinitionID != want[index].DefinitionID || ref.Version != want[index].Version {
+				t.Fatalf("active workflow definitions=%+v, want %+v", refs, want)
+			}
+		}
+	}
+	assertActive([]contract.DefinitionVersionRef{{DefinitionID: next.ID, Version: next.Version}})
+	if _, found, err := store.GetStatusPolicy(ctx, "tenant-a", "Service Request"); err != nil || found {
+		t.Fatalf("removed status actions remained active: found=%t err=%v", found, err)
+	}
+	if err := store.PublishImportedBatch(ctx, "tenant-a", actor, []contract.WorkflowDefinition{first}, now.Add(2*time.Second)); err != nil {
+		t.Fatal("roll back to previous immutable workflow version:", err)
+	}
+	assertActive([]contract.DefinitionVersionRef{{DefinitionID: first.ID, Version: first.Version}})
+	if _, found, err := store.GetStatusPolicy(ctx, "tenant-a", "Service Request"); err != nil || !found {
+		t.Fatalf("rollback did not restore the old status policy: found=%t err=%v", found, err)
+	}
+	if _, _, err := store.GetDefinition(ctx, "tenant-a", retired.ID, retired.Version); err != nil {
+		t.Fatalf("retired workflow history was deleted: %v", err)
+	}
+	if err := store.PublishImportedBatch(ctx, "tenant-a", actor, nil, now.Add(3*time.Second)); err != nil {
+		t.Fatal("activate snapshot with no workflows:", err)
+	}
+	assertActive([]contract.DefinitionVersionRef{})
+	if _, found, err := store.GetStatusPolicy(ctx, "tenant-a", "Service Request"); err != nil || found {
+		t.Fatalf("empty workflow snapshot left status actions active: found=%t err=%v", found, err)
+	}
+}
+
 func TestMySQLWorkflowStoreRetiresLegacyRuntimeTables(t *testing.T) {
 	dsn := os.Getenv("KORA_TEST_DSN")
 	if dsn == "" {

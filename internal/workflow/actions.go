@@ -126,21 +126,24 @@ func (e *LocalActionFailure) Unwrap() error {
 }
 
 type ActionRegistration struct {
-	Key                  ActionKey
-	Class                ActionClass
-	InputSchema          contract.SchemaRef
-	OutputSchema         contract.SchemaRef
-	RequiredGrant        policy.Grant
-	External             Action
-	Local                LocalActionExecutor
-	Capability           *contract.CapabilityAction
-	ProviderID           string
-	BindingRevision      uint64
-	CallerModuleID       contract.ModuleID
-	PinnedDispatcher     PinnedCapabilityDispatcher
-	CapabilityLease      *contract.CapabilityLease
-	LocalCapabilityLease *contract.CapabilityLease
-	CredentialResolver   ProviderCredentialResolver
+	Key           ActionKey
+	Class         ActionClass
+	InputSchema   contract.SchemaRef
+	OutputSchema  contract.SchemaRef
+	RequiredGrant policy.Grant
+	// AdvancesSubjectRevision marks a trusted local action that mutates its
+	// bound workflow subject exactly once in the same transaction.
+	AdvancesSubjectRevision bool
+	External                Action
+	Local                   LocalActionExecutor
+	Capability              *contract.CapabilityAction
+	ProviderID              string
+	BindingRevision         uint64
+	CallerModuleID          contract.ModuleID
+	PinnedDispatcher        PinnedCapabilityDispatcher
+	CapabilityLease         *contract.CapabilityLease
+	LocalCapabilityLease    *contract.CapabilityLease
+	CredentialResolver      ProviderCredentialResolver
 }
 
 // ProviderCredentialResolver resolves one secret reference at dispatch time.
@@ -158,6 +161,69 @@ type Catalog struct {
 }
 
 func NewCatalog() *Catalog { return &Catalog{entries: make(map[ActionKey]ActionRegistration)} }
+
+// ActionResolver supplies trusted action metadata to definition validation.
+// Runtime dispatch still requires the executable Catalog and its adapters.
+type ActionResolver interface {
+	Resolve(ActionKey) (ActionRegistration, error)
+}
+
+// ActionDefinitionCatalog is a validation-only view of compiled Go action
+// registrations. It intentionally strips executable adapters and pinned
+// provider leases, so it cannot be used by a workflow worker.
+type ActionDefinitionCatalog struct {
+	entries map[ActionKey]ActionRegistration
+}
+
+func NewActionDefinitionCatalog(registrations []ActionRegistration) (*ActionDefinitionCatalog, error) {
+	catalog := &ActionDefinitionCatalog{entries: make(map[ActionKey]ActionRegistration, len(registrations))}
+	for _, registration := range registrations {
+		if registration.Key.Name == "" || len(registration.Key.Name) > 160 || strings.TrimSpace(registration.Key.Name) != registration.Key.Name || registration.Key.Version == 0 ||
+			registration.InputSchema.ID == "" || registration.InputSchema.Version == 0 || registration.OutputSchema.ID == "" || registration.OutputSchema.Version == 0 ||
+			!registration.RequiredGrant.Valid() || (registration.Class != ActionLocal && registration.Class != ActionExternal) {
+			return nil, fmt.Errorf("action definition requires a versioned key, input/output schemas, class, and exact permission grant")
+		}
+		if registration.Capability != nil || registration.ProviderID != "" || registration.BindingRevision != 0 || registration.CallerModuleID != "" || registration.PinnedDispatcher != nil || registration.CapabilityLease != nil || registration.LocalCapabilityLease != nil {
+			return nil, fmt.Errorf("tenant-bound provider action %s@%d requires the live Engine runtime for validation", registration.Key.Name, registration.Key.Version)
+		}
+		if _, exists := catalog.entries[registration.Key]; exists {
+			return nil, fmt.Errorf("duplicate action %s@%d", registration.Key.Name, registration.Key.Version)
+		}
+		catalog.entries[registration.Key] = ActionRegistration{
+			Key: registration.Key, Class: registration.Class,
+			InputSchema: registration.InputSchema, OutputSchema: registration.OutputSchema,
+			RequiredGrant:           registration.RequiredGrant,
+			AdvancesSubjectRevision: registration.AdvancesSubjectRevision,
+		}
+	}
+	return catalog, nil
+}
+
+func (c *ActionDefinitionCatalog) Resolve(key ActionKey) (ActionRegistration, error) {
+	if c == nil {
+		return ActionRegistration{}, fmt.Errorf("action definition catalog is nil")
+	}
+	registration, ok := c.entries[key]
+	if !ok {
+		return ActionRegistration{}, fmt.Errorf("unknown action %s@%d", key.Name, key.Version)
+	}
+	return registration, nil
+}
+
+func (c *ActionDefinitionCatalog) ValidateSchemas(schemas PayloadSchemaRegistry) error {
+	if c == nil || schemas == nil {
+		return fmt.Errorf("action definition catalog and schema registry are required")
+	}
+	for key, registration := range c.entries {
+		if !schemas.Registered(registration.InputSchema) {
+			return fmt.Errorf("action %s@%d input schema %s@%d is not registered", key.Name, key.Version, registration.InputSchema.ID, registration.InputSchema.Version)
+		}
+		if !schemas.Registered(registration.OutputSchema) {
+			return fmt.Errorf("action %s@%d output schema %s@%d is not registered", key.Name, key.Version, registration.OutputSchema.ID, registration.OutputSchema.Version)
+		}
+	}
+	return nil
+}
 
 func (c *Catalog) Register(reg ActionRegistration) error {
 	if c == nil {
@@ -271,6 +337,13 @@ func (c *Catalog) ValidateSchemas(schemas PayloadSchemaRegistry) error {
 type PayloadSchemaRegistry interface {
 	Registered(contract.SchemaRef) bool
 	Validate(contract.SchemaRef, json.RawMessage) error
+}
+
+// PayloadSchemaDocumentProvider optionally exposes the JSON Schema document
+// for builder discovery. Validation remains authoritative at execution time;
+// a missing description must never make an otherwise registered schema usable.
+type PayloadSchemaDocumentProvider interface {
+	Describe(contract.SchemaRef) (json.RawMessage, bool)
 }
 
 type WaitFieldRegistry interface {

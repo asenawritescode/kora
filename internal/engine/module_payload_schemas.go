@@ -14,15 +14,16 @@ import (
 // modulePayloadSchemas adapts persisted module schema documents to the existing
 // workflow payload registry. Each runtime generation owns its compiled schemas.
 type modulePayloadSchemas struct {
-	base    workflow.PayloadSchemaRegistry
-	schemas map[contract.SchemaRef]*jsonschema.Schema
+	base      workflow.PayloadSchemaRegistry
+	schemas   map[contract.SchemaRef]*jsonschema.Schema
+	documents map[contract.SchemaRef]json.RawMessage
 }
 
 func newModulePayloadSchemas(modules []contract.ModuleDescriptor, base workflow.PayloadSchemaRegistry) (workflow.PayloadSchemaRegistry, error) {
 	if err := contract.ValidateModuleSet(modules, nil); err != nil {
 		return nil, err
 	}
-	result := &modulePayloadSchemas{base: base, schemas: make(map[contract.SchemaRef]*jsonschema.Schema)}
+	result := &modulePayloadSchemas{base: base, schemas: make(map[contract.SchemaRef]*jsonschema.Schema), documents: make(map[contract.SchemaRef]json.RawMessage)}
 	documents := make(map[contract.SchemaRef][]byte)
 	for _, module := range modules {
 		for _, document := range module.Schemas {
@@ -41,6 +42,7 @@ func newModulePayloadSchemas(modules []contract.ModuleDescriptor, base workflow.
 				continue
 			}
 			documents[document.Ref] = canonical
+			result.documents[document.Ref] = append(json.RawMessage(nil), canonical...)
 			compiler := jsonschema.NewCompiler()
 			location := "https://kora.invalid/module-schema.json"
 			if err := compiler.AddResource(location, value); err != nil {
@@ -54,6 +56,21 @@ func newModulePayloadSchemas(modules []contract.ModuleDescriptor, base workflow.
 		}
 	}
 	return result, nil
+}
+
+func (r *modulePayloadSchemas) Describe(ref contract.SchemaRef) (json.RawMessage, bool) {
+	if r == nil {
+		return nil, false
+	}
+	if document, ok := r.documents[ref]; ok {
+		return append(json.RawMessage(nil), document...), true
+	}
+	if describer, ok := r.base.(workflow.PayloadSchemaDocumentProvider); ok {
+		if document, found := describer.Describe(ref); found && json.Valid(document) {
+			return append(json.RawMessage(nil), document...), true
+		}
+	}
+	return nil, false
 }
 
 func (r *modulePayloadSchemas) Registered(ref contract.SchemaRef) bool {

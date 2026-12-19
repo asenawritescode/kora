@@ -468,6 +468,10 @@ func assertMySQLHumanWaitOutcomes(t *testing.T, ctx context.Context, database *s
 		if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM _kora_workflow_history WHERE tenant_id=? AND instance_id=? AND kind='human_request_resolved'`, "tenant-a", string(ids[tc.name])).Scan(&history); err != nil || history != 1 {
 			t.Errorf("%s history count=%d err=%v; want 1", tc.name, history, err)
 		}
+		var historyActor string
+		if err := database.QueryRowContext(ctx, `SELECT actor_id FROM _kora_workflow_history WHERE tenant_id=? AND instance_id=? AND kind='human_request_resolved'`, "tenant-a", string(ids[tc.name])).Scan(&historyActor); err != nil || historyActor != "reviewer-1" {
+			t.Errorf("%s history actor=%q err=%v; want reviewer-1", tc.name, historyActor, err)
+		}
 	}
 	if got, err := store.ResumeTerminalHumanWaits(ctx, "tenant-a", 20); err != nil || got != 0 {
 		t.Fatalf("replayed response outcomes = (%d, %v), want (0, nil)", got, err)
