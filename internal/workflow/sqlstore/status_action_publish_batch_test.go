@@ -34,7 +34,7 @@ func TestPublishImportedBatchCommitsAllDefinitionsTogether(t *testing.T) {
 	}
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM _kora_workflow_definition_active WHERE tenant_id=?")).WithArgs("tenant-a").WillReturnResult(sqlmock.NewResult(0, 0))
 	for _, definition := range definitions {
-		mock.ExpectExec(regexp.QuoteMeta("INSERT INTO _kora_workflow_definition_active (tenant_id,definition_id,version) VALUES (?,?,?)")).WithArgs("tenant-a", string(definition.ID), uint32(1)).WillReturnResult(sqlmock.NewResult(1, 1))
+		mock.ExpectExec(regexp.QuoteMeta("INSERT INTO _kora_workflow_definition_active (tenant_id, definition_id, version) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE version = VALUES(version)")).WithArgs("tenant-a", string(definition.ID), uint32(1)).WillReturnResult(sqlmock.NewResult(1, 1))
 	}
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO _kora_workflow_config_activation (tenant_id, activated_by, activated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE activated_by = VALUES(activated_by), activated_at = VALUES(activated_at)")).WithArgs("tenant-a", "system-import", now).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()

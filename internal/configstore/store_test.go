@@ -108,8 +108,8 @@ func TestEnsureSnapshotAccessConfigurationHydratesLegacySnapshot(t *testing.T) {
 	}
 	defer database.Close()
 	store := newStore(database)
-	mock.ExpectQuery("SELECT name, workspace_access, description FROM _kora_role").WithArgs("tenant-a").
-		WillReturnRows(sqlmock.NewRows([]string{"name", "workspace_access", "description"}).AddRow("Administrator", 1, "Built-in administrator"))
+	mock.ExpectQuery("SELECT name, workspace_access, insights_access, description FROM _kora_role").WithArgs("tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{"name", "workspace_access", "insights_access", "description"}).AddRow("Administrator", 1, 0, "Built-in administrator"))
 	mock.ExpectQuery("SELECT doctype, role, can_read, can_write, can_create, can_delete,").WithArgs("tenant-a").
 		WillReturnRows(sqlmock.NewRows([]string{"doctype", "role", "can_read", "can_write", "can_create", "can_delete", "can_submit", "can_cancel", "can_amend", "can_export", "can_import", "can_report", "if_owner", "if_assigned", "scope_json"}).AddRow("Task", "Administrator", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, "[]", "{}"))
 
@@ -133,12 +133,10 @@ func TestCollectSnapshotCarriesActiveWorkflowDefinitionsForward(t *testing.T) {
 	defer database.Close()
 	store := newStore(database)
 	empty := func(columns ...string) *sqlmock.Rows { return sqlmock.NewRows(columns) }
-	mock.ExpectQuery("SELECT name, workspace_access, description FROM _kora_role").WithArgs("tenant-a").
-		WillReturnRows(empty("name", "workspace_access", "description"))
+	mock.ExpectQuery("SELECT name, workspace_access, insights_access, description FROM _kora_role").WithArgs("tenant-a").
+		WillReturnRows(empty("name", "workspace_access", "insights_access", "description"))
 	mock.ExpectQuery("SELECT doctype, role, can_read, can_write, can_create, can_delete,").WithArgs("tenant-a").
 		WillReturnRows(empty("doctype", "role", "can_read", "can_write", "can_create", "can_delete", "can_submit", "can_cancel", "can_amend", "can_export", "can_import", "can_report", "if_owner", "if_assigned", "scope_json"))
-	mock.ExpectQuery("SELECT name, label, type, doctype, field_name, link_field, group_by_field FROM _kora_analytics_metric").WithArgs("tenant-a").
-		WillReturnRows(empty("name", "label", "type", "doctype", "field_name", "link_field", "group_by_field"))
 	mock.ExpectQuery("SELECT name, script_type, doctype, event, method_path, schedule,").WithArgs(true, "tenant-a").
 		WillReturnRows(empty("name", "script_type", "doctype", "event", "method_path", "schedule", "priority", "is_active", "run_as", "timeout_ms", "script"))
 	mock.ExpectQuery("SELECT name, route, type, layout, label, module, source_doctype,").WithArgs("tenant-a").

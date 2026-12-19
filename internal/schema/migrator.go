@@ -59,6 +59,154 @@ type ColumnRelax struct {
 	LiveType string
 }
 
+// SchemaInspection contains the non-mutating schema plan for a tenant.
+// DDL lists changes the migrator can apply; Orphaned columns are reported
+// separately because the migrator deliberately does not drop them.
+type SchemaInspection struct {
+	Diff       *Diff
+	DDL        []string
+	Mismatches []ColumnMismatch
+}
+
+// ColumnMismatch is an observed difference between a configured field and its
+// live column. Inspection reports these differences but does not infer an
+// ALTER statement because type and nullability changes can be data-breaking.
+type ColumnMismatch struct {
+	Table    string
+	Column   string
+	Property string
+	Expected string
+	Actual   string
+}
+
+// InspectSiteSchema compares the target DocTypes with the live tenant schema
+// without applying any DDL. It is suitable for CI or deployment preflight
+// checks when called with read-only database credentials.
+func InspectSiteSchema(database *sql.DB, dbName string, registry *doctype.Registry, dialect db.Dialect) (*SchemaInspection, error) {
+	if database == nil || registry == nil || dialect == nil {
+		return nil, fmt.Errorf("schema inspection requires a database, registry, and dialect")
+	}
+	liveSchema, err := LoadLiveSchema(database, dbName, dialect)
+	if err != nil {
+		return nil, fmt.Errorf("loading live schema: %w", err)
+	}
+	doctypeList := registry.All()
+	diff := ComputeDiff(doctypeList, registry.Get, liveSchema, dialect)
+	return &SchemaInspection{
+		Diff:       diff,
+		DDL:        diff.GenerateDDL(doctypeList, registry.Get, dialect),
+		Mismatches: inspectColumnMismatches(doctypeList, liveSchema, dialect),
+	}, nil
+}
+
+func inspectColumnMismatches(doctypes []*doctype.DocType, liveSchema map[string]*TableInfo, dialect db.Dialect) []ColumnMismatch {
+	var mismatches []ColumnMismatch
+	doctypeByName := make(map[string]*doctype.DocType, len(doctypes))
+	for _, dt := range doctypes {
+		if dt != nil {
+			doctypeByName[dt.Name] = dt
+		}
+	}
+	inspect := func(tableName string, dt *doctype.DocType) {
+		if dt == nil {
+			return
+		}
+		liveTable := liveSchema[tableName]
+		if liveTable == nil {
+			return
+		}
+		for _, field := range dt.DataFields() {
+			if field.Fieldtype == "Table" {
+				continue
+			}
+			liveColumn := liveTable.Columns[field.Fieldname]
+			if liveColumn == nil {
+				continue // Missing columns are represented in Diff and its DDL.
+			}
+			expectedType := dialect.ColumnType(&field)
+			if !sameColumnType(expectedType, liveColumn.Type) {
+				mismatches = append(mismatches, ColumnMismatch{
+					Table: tableName, Column: field.Fieldname, Property: "type",
+					Expected: expectedType, Actual: liveColumn.Type,
+				})
+			}
+			expectedNullable := !field.Reqd
+			if liveColumn.Nullable != expectedNullable {
+				mismatches = append(mismatches, ColumnMismatch{
+					Table: tableName, Column: field.Fieldname, Property: "nullability",
+					Expected: fmt.Sprintf("nullable=%t", expectedNullable),
+					Actual:   fmt.Sprintf("nullable=%t", liveColumn.Nullable),
+				})
+			}
+		}
+	}
+	for _, dt := range doctypes {
+		if dt == nil || dt.IsChildTable {
+			continue
+		}
+		inspect(dt.RawTableName(), dt)
+		for _, field := range dt.TableFields() {
+			inspect(dt.RawChildTableName(field.Fieldname), doctypeByName[field.Options])
+		}
+	}
+	return mismatches
+}
+
+// columnTypeFamily normalizes the type names returned by supported SQL
+// dialects. Width and numeric precision are compared separately where the
+// dialect exposes them.
+func columnTypeFamily(raw string) string {
+	typ := strings.ToLower(strings.TrimSpace(raw))
+	typ = strings.ReplaceAll(typ, " without time zone", "")
+	switch {
+	case strings.Contains(typ, "character varying"), strings.HasPrefix(typ, "varchar"):
+		return "varchar"
+	case strings.Contains(typ, "timestamp"), strings.HasPrefix(typ, "datetime"):
+		return "timestamp"
+	case strings.HasPrefix(typ, "time"):
+		return "time"
+	case strings.HasPrefix(typ, "tinyint(1)"), typ == "boolean", typ == "bool":
+		return "boolean"
+	case strings.HasPrefix(typ, "bigint"), strings.HasPrefix(typ, "integer"), strings.HasPrefix(typ, "int"), strings.HasPrefix(typ, "smallint"):
+		return "integer"
+	case strings.HasPrefix(typ, "decimal"), strings.HasPrefix(typ, "numeric"):
+		return "decimal"
+	case strings.HasPrefix(typ, "real"), strings.HasPrefix(typ, "double"), strings.HasPrefix(typ, "float"):
+		return "real"
+	case strings.HasPrefix(typ, "json"):
+		return "json"
+	case strings.HasPrefix(typ, "text"), strings.HasPrefix(typ, "longtext"):
+		return "text"
+	case strings.HasPrefix(typ, "date"):
+		return "date"
+	default:
+		return typ
+	}
+}
+
+func sameColumnType(expected, actual string) bool {
+	expectedFamily, actualFamily := columnTypeFamily(expected), columnTypeFamily(actual)
+	if expectedFamily != actualFamily {
+		return false
+	}
+	switch expectedFamily {
+	case "varchar", "decimal":
+		expectedParameters, actualParameters := columnTypeParameters(expected), columnTypeParameters(actual)
+		return expectedParameters == "" || actualParameters == "" || expectedParameters == actualParameters
+	default:
+		return true
+	}
+}
+
+func columnTypeParameters(raw string) string {
+	open := strings.IndexByte(raw, '(')
+	close := strings.LastIndexByte(raw, ')')
+	if open < 0 || close <= open {
+		return ""
+	}
+	return strings.TrimSpace(raw[open+1 : close])
+}
+
 // ColumnAdd describes a column to be added to an existing table.
 type ColumnAdd struct {
 	Name     string

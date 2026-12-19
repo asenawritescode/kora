@@ -82,7 +82,7 @@ func TestSavePageManifestDraftRequiresStoreAndSnapshot(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, _, err := savePageManifestDraft(tt.store, &doctype.PageManifest{}, tt.draft); err == nil {
+			if _, _, err := savePageManifestDraft(tt.store, tt.draft.Site, tt.draft.Actor, tt.draft.Label, "", "", tt.draft.Snapshot); err == nil {
 				t.Fatal("expected an error")
 			}
 		})

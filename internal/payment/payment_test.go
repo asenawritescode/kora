@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -46,14 +47,26 @@ func (s *memStore) GetByKey(_ context.Context, site, key string) (Intent, error)
 func (s *memStore) GetByProviderRequest(_ context.Context, site, p, r string) (Intent, error) {
 	return s.find(site, func(i Intent) bool { return i.Provider == p && i.ProviderRequestID == r })
 }
+func (s *memStore) SavePaymentLink(_ context.Context, site, id, url string, expiresAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.m[k(site, id)]
+	if !ok {
+		return ErrNotFound
+	}
+	it.PaymentLinkURL, it.PaymentLinkExpiresAt = url, expiresAt
+	s.m[k(site, id)] = it
+	return nil
+}
+
 func (s *memStore) Transition(_ context.Context, site, id string, o Outcome) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := s.m[k(site, id)]
-	if i.State != StatePending {
+	i, ok := s.m[k(site, id)]
+	if !ok || (i.State != StateCreated && i.State != StateSubmitting && i.State != StateUnknown && i.State != StatePending) {
 		return false, nil
 	}
-	i.State, i.ProviderReference, i.FailureReason = o.State, o.ProviderReference, o.FailureReason
+	i.State, i.ProviderRequestID, i.ProviderReference, i.FailureReason = o.State, o.ProviderRequestID, o.ProviderReference, o.FailureReason
 	s.m[k(site, id)] = i
 	return true, nil
 }
@@ -190,14 +203,14 @@ func TestRequestManualRules(t *testing.T) {
 	dup := &fake{name: "dup", out: Outcome{State: StateConfirmed, ProviderRequestID: "A:CODE", ProviderReference: "CODE"}}
 	s := newSvc(t, reject, dup)
 
-	// A provider validation refusal is returned and no intent is stored.
+	// A definite provider validation refusal is recorded against its idempotency key.
 	_, err := s.Request(ctx, "s", "u", in("strict", "k-reject", 5))
 	var ce *contract.Error
 	if !errors.As(err, &ce) || ce.Message != "rejected by provider" {
 		t.Fatalf("validation refusal = %v", err)
 	}
-	if _, err := s.Store.GetByKey(ctx, "s", "k-reject"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a refused request stored an intent: %v", err)
+	if rejected, getErr := s.Store.GetByKey(ctx, "s", "k-reject"); getErr != nil || rejected.State != StateFailed {
+		t.Fatalf("refused request state = %q, error = %v; want recorded failure", rejected.State, getErr)
 	}
 
 	// The same provider request id is refused the second time under a new key.

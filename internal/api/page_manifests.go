@@ -3,8 +3,10 @@ package api
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/asenawritescode/kora/internal/configstore"
+	"github.com/asenawritescode/kora/internal/db"
 	"github.com/asenawritescode/kora/internal/doctype"
 )
 
@@ -27,19 +30,113 @@ type pageManifestListEntry struct {
 	TaskOutcome   string `json:"task_outcome,omitempty"`
 }
 
-// draftVersion describes the Draft config version saved together with a
-// changed definition.
+// draftVersion is shared by view and page-manifest draft writers.
 type draftVersion struct {
-	// Site is the tenant and Actor the user making the change.
 	Site, Actor string
-	// Label describes the change in the version history.
-	Label string
-	// Snapshot is the full config snapshot stored with the version.
-	Snapshot *doctype.ConfigSnapshot
+	Label       string
+	Snapshot    *doctype.ConfigSnapshot
 }
 
-func savePageManifestDraft(store *configstore.Store, manifest *doctype.PageManifest, draft draftVersion) (string, int, error) {
-	if store == nil || draft.Snapshot == nil {
+var errPageManifestConfigHeadChanged = errors.New("configuration draft changed while saving page manifest")
+
+func loadPageManifestDraftSnapshot(store *configstore.Store, registry *doctype.Registry, site string) (*doctype.ConfigSnapshot, string, string, error) {
+	snapshot, headVersionID, baseVersionID, err := store.LoadDraftHeadSnapshotAndBase(site)
+	if errors.Is(err, sql.ErrNoRows) {
+		snapshot, err = store.CollectSnapshot(registry, site)
+		headVersionID = ""
+		baseVersionID = ""
+	}
+	if err != nil {
+		return nil, "", "", fmt.Errorf("loading page manifest configuration draft: %w", err)
+	}
+	if err := store.EnsureSnapshotAccessConfiguration(snapshot, site); err != nil {
+		return nil, "", "", fmt.Errorf("loading page manifest access configuration: %w", err)
+	}
+	return snapshot, headVersionID, baseVersionID, nil
+}
+
+func snapshotPageManifest(snapshot *doctype.ConfigSnapshot, name string) *doctype.PageManifest {
+	if snapshot == nil {
+		return nil
+	}
+	for _, view := range snapshot.Views {
+		if view == nil || view.Name != name {
+			continue
+		}
+		if view.PageManifest != nil {
+			copy := *view.PageManifest
+			copy.EnsurePrimaryDataBindings()
+			return &copy
+		}
+		if view.Type == "page_manifest" {
+			return doctype.PageManifestFromView(view)
+		}
+		return doctype.PageManifestFromView(view)
+	}
+	return nil
+}
+
+func snapshotHasView(snapshot *doctype.ConfigSnapshot, name string) bool {
+	if snapshot == nil {
+		return false
+	}
+	for _, view := range snapshot.Views {
+		if view != nil && view.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func removeSnapshotView(snapshot *doctype.ConfigSnapshot, name string) {
+	if snapshot == nil {
+		return
+	}
+	views := snapshot.Views[:0]
+	for _, view := range snapshot.Views {
+		if view == nil || view.Name != name {
+			views = append(views, view)
+		}
+	}
+	snapshot.Views = views
+}
+
+func snapshotPageManifests(snapshot *doctype.ConfigSnapshot) []*doctype.PageManifest {
+	if snapshot == nil {
+		return nil
+	}
+	manifests := make([]*doctype.PageManifest, 0, len(snapshot.Views))
+	for _, view := range snapshot.Views {
+		if view == nil {
+			continue
+		}
+		var manifest *doctype.PageManifest
+		if view.PageManifest != nil {
+			copy := *view.PageManifest
+			manifest = &copy
+		} else {
+			manifest = doctype.PageManifestFromView(view)
+		}
+		if manifest != nil {
+			manifest.EnsurePrimaryDataBindings()
+			manifests = append(manifests, manifest)
+		}
+	}
+	return manifests
+}
+
+func registryForPageManifestSnapshot(snapshot *doctype.ConfigSnapshot) *doctype.Registry {
+	registry := doctype.NewRegistry()
+	if snapshot == nil {
+		return registry
+	}
+	registry.LoadFull(snapshot.DocTypes, snapshot.Roles, snapshot.Permissions)
+	registry.Views.LoadFromDB(snapshot.Views)
+	return registry
+}
+
+func savePageManifestDraft(store *configstore.Store, site, actor, label, expectedHeadVersionID, baseVersionID string, snapshot *doctype.ConfigSnapshot) (string, int, error) {
+	if store == nil || snapshot == nil {
 		return "", 0, fmt.Errorf("page manifest store and snapshot are required")
 	}
 	tx, err := store.DB.Begin()
@@ -47,11 +144,22 @@ func savePageManifestDraft(store *configstore.Store, manifest *doctype.PageManif
 		return "", 0, fmt.Errorf("beginning page manifest draft transaction: %w", err)
 	}
 	defer tx.Rollback()
-	err = store.SavePageManifestTx(tx, manifest, draft.Site, 0)
-	if err != nil {
-		return "", 0, err
+	query := `SELECT id FROM _kora_config_version WHERE site = ? AND status IN ('Draft', 'Active') ORDER BY CASE WHEN status = 'Draft' THEN 0 ELSE 1 END, version DESC LIMIT 1`
+	if dialect, ok := store.Dialect.(interface{ DriverName() string }); ok && (dialect.DriverName() == "mysql" || dialect.DriverName() == "postgres") {
+		query += " FOR UPDATE"
 	}
-	versionID, versionNum, err := store.CreateConfigVersionTx(tx, draft.Site, draft.Actor, draft.Label, "Draft", draft.Snapshot, "")
+	var currentHeadVersionID string
+	err = tx.QueryRow(db.Rebind(store.Dialect, query), site).Scan(&currentHeadVersionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		currentHeadVersionID, err = "", nil
+	}
+	if err != nil {
+		return "", 0, fmt.Errorf("checking page manifest draft head: %w", err)
+	}
+	if currentHeadVersionID != expectedHeadVersionID {
+		return "", 0, errPageManifestConfigHeadChanged
+	}
+	versionID, versionNum, err := store.CreateConfigVersionTx(tx, site, actor, label, "Draft", snapshot, baseVersionID)
 	if err != nil {
 		return "", 0, err
 	}
@@ -59,6 +167,14 @@ func savePageManifestDraft(store *configstore.Store, manifest *doctype.PageManif
 		return "", 0, fmt.Errorf("committing page manifest draft: %w", err)
 	}
 	return versionID, versionNum, nil
+}
+
+func writePageManifestDraftError(c *gin.Context, operation string, err error) {
+	if errors.Is(err, errPageManifestConfigHeadChanged) {
+		conflictError(c, "config.stale_draft", "Configuration changed while this page was being saved. Reload the latest draft and try again.", nil)
+		return
+	}
+	internalError(c, operation, err)
 }
 
 // HandleSystemPageManifests lists RFC-native page manifests.
@@ -71,11 +187,12 @@ func (h *Handler) HandleSystemPageManifests(c *gin.Context) {
 		return
 	}
 
-	manifests, err := store.LoadPageManifests(site)
+	snapshot, _, _, err := loadPageManifestDraftSnapshot(store, h.siteRegistry(c), site)
 	if err != nil {
-		internalError(c, "loading page manifests", err)
+		internalError(c, "loading page manifest configuration", err)
 		return
 	}
+	manifests := snapshotPageManifests(snapshot)
 
 	items := make([]pageManifestListEntry, 0, len(manifests))
 	for _, manifest := range manifests {
@@ -181,12 +298,17 @@ func (h *Handler) HandleSystemPageManifest(c *gin.Context) {
 		return
 	}
 
-	manifest, err := store.LoadPageManifest(name, site)
+	snapshot, _, _, err := loadPageManifestDraftSnapshot(store, h.siteRegistry(c), site)
 	if err != nil {
+		internalError(c, "loading page manifest configuration", err)
+		return
+	}
+	manifest := snapshotPageManifest(snapshot, name)
+	if manifest == nil {
 		writeError(c, http.StatusNotFound, "page_manifest.not_found", "Page manifest not found", map[string]any{"name": name})
 		return
 	}
-	normalizeManifestBindings(manifest, h.siteRegistry(c))
+	normalizeManifestBindings(manifest, registryForPageManifestSnapshot(snapshot))
 
 	c.Header("ETag", pageManifestETag(manifest))
 	c.JSON(http.StatusOK, Response{Data: manifest})
@@ -213,19 +335,23 @@ func (h *Handler) HandleSystemPageManifestCreate(c *gin.Context) {
 		writeError(c, http.StatusInternalServerError, "server.store_unavailable", "page manifest store not available", nil)
 		return
 	}
-	if rejectInvalidPageManifestReferences(c, &manifest, h.siteRegistry(c)) {
+	reg := h.siteRegistry(c)
+	snapshot, expectedHeadVersionID, baseVersionID, err := loadPageManifestDraftSnapshot(store, reg, site)
+	if err != nil {
+		internalError(c, "loading page manifest configuration", err)
 		return
 	}
-	reg := h.siteRegistry(c)
-	snapshot, err := store.CollectSnapshot(reg, site)
-	if err != nil {
-		internalError(c, "collecting snapshot", err)
+	if snapshotHasView(snapshot, manifest.Metadata.Name) {
+		conflictError(c, "page_manifest.already_exists", "Page manifest already exists: "+manifest.Metadata.Name, map[string]any{"name": manifest.Metadata.Name})
+		return
+	}
+	if rejectInvalidPageManifestReferences(c, &manifest, registryForPageManifestSnapshot(snapshot)) {
 		return
 	}
 	upsertView(snapshot, manifest.ToView())
-	versionID, versionNum, err := savePageManifestDraft(store, &manifest, draftVersion{Site: site, Actor: currentUser(c), Label: "Created page manifest " + manifest.Metadata.Name, Snapshot: snapshot})
+	versionID, versionNum, err := savePageManifestDraft(store, site, currentUser(c), "Created page manifest "+manifest.Metadata.Name, expectedHeadVersionID, baseVersionID, snapshot)
 	if err != nil {
-		internalError(c, "saving page manifest draft", err)
+		writePageManifestDraftError(c, "saving page manifest draft", err)
 		return
 	}
 
@@ -259,8 +385,14 @@ func (h *Handler) HandleSystemPageManifestUpdate(c *gin.Context) {
 		writeError(c, http.StatusInternalServerError, "server.store_unavailable", "page manifest store not available", nil)
 		return
 	}
-	existing, err := store.LoadPageManifest(name, site)
+	reg := h.siteRegistry(c)
+	snapshot, expectedHeadVersionID, baseVersionID, err := loadPageManifestDraftSnapshot(store, reg, site)
 	if err != nil {
+		internalError(c, "loading page manifest configuration", err)
+		return
+	}
+	existing := snapshotPageManifest(snapshot, name)
+	if existing == nil {
 		writeError(c, http.StatusNotFound, "page_manifest.not_found", "Page manifest not found", map[string]any{"name": name})
 		return
 	}
@@ -276,20 +408,14 @@ func (h *Handler) HandleSystemPageManifestUpdate(c *gin.Context) {
 		}})
 		return
 	}
-	if rejectInvalidPageManifestReferences(c, &manifest, h.siteRegistry(c)) {
+	if rejectInvalidPageManifestReferences(c, &manifest, registryForPageManifestSnapshot(snapshot)) {
 		return
 	}
 
-	reg := h.siteRegistry(c)
-	snapshot, err := store.CollectSnapshot(reg, site)
-	if err != nil {
-		internalError(c, "collecting snapshot", err)
-		return
-	}
 	upsertView(snapshot, manifest.ToView())
-	versionID, versionNum, err := savePageManifestDraft(store, &manifest, draftVersion{Site: site, Actor: currentUser(c), Label: "Updated page manifest " + manifest.Metadata.Name, Snapshot: snapshot})
+	versionID, versionNum, err := savePageManifestDraft(store, site, currentUser(c), "Updated page manifest "+manifest.Metadata.Name, expectedHeadVersionID, baseVersionID, snapshot)
 	if err != nil {
-		internalError(c, "saving page manifest draft", err)
+		writePageManifestDraftError(c, "saving page manifest draft", err)
 		return
 	}
 
@@ -312,20 +438,20 @@ func (h *Handler) HandleSystemPageManifestDelete(c *gin.Context) {
 		return
 	}
 
-	if err := store.DeleteView(name, site); err != nil {
-		internalError(c, "deleting page manifest", err)
-		return
-	}
-
 	reg := h.siteRegistry(c)
-	snapshot, err := store.CollectSnapshot(reg, site)
+	snapshot, expectedHeadVersionID, baseVersionID, err := loadPageManifestDraftSnapshot(store, reg, site)
 	if err != nil {
-		internalError(c, "collecting snapshot", err)
+		internalError(c, "loading page manifest configuration", err)
 		return
 	}
-	versionID, versionNum, err := store.CreateConfigVersion(site, currentUser(c), "Deleted page manifest "+name, "Draft", snapshot)
+	if snapshotPageManifest(snapshot, name) == nil {
+		writeError(c, http.StatusNotFound, "page_manifest.not_found", "Page manifest not found", map[string]any{"name": name})
+		return
+	}
+	removeSnapshotView(snapshot, name)
+	versionID, versionNum, err := savePageManifestDraft(store, site, currentUser(c), "Deleted page manifest "+name, expectedHeadVersionID, baseVersionID, snapshot)
 	if err != nil {
-		internalError(c, "creating config version", err)
+		writePageManifestDraftError(c, "creating config version", err)
 		return
 	}
 
@@ -362,7 +488,7 @@ func (h *Handler) HandlePageManifestByRoute(c *gin.Context) {
 		if manifest != nil && manifest.Spec.Route == route {
 			normalizeManifestBindings(manifest, h.siteRegistry(c))
 			manifest.EnsurePrimaryDataBindings()
-			writeConditionalJSON(c, Response{Data: manifest})
+			c.JSON(http.StatusOK, Response{Data: manifest})
 			return
 		}
 	}

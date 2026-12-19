@@ -198,23 +198,34 @@ func (s *Store) LoadAll(site string) ([]*doctype.DocType, error) {
 // drafts exist, it falls back to the latest active snapshot. If the site has
 // no version history, sql.ErrNoRows is returned.
 func (s *Store) LoadDraftHeadSnapshot(site string) (*doctype.ConfigSnapshot, string, error) {
-	var versionID, config string
+	snapshot, versionID, _, err := s.LoadDraftHeadSnapshotAndBase(site)
+	return snapshot, versionID, err
+}
+
+// LoadDraftHeadSnapshotAndBase returns the selected draft or active snapshot,
+// its version ID, and the active version that anchors its draft lineage.
+func (s *Store) LoadDraftHeadSnapshotAndBase(site string) (*doctype.ConfigSnapshot, string, string, error) {
+	var versionID, config, status, storedBaseVersionID string
 	err := s.DB.QueryRow(db.Rebind(s.Dialect, `
-		SELECT id, config
+		SELECT id, config, status, COALESCE(base_version_id, '')
 		FROM _kora_config_version
 		WHERE site = ? AND status IN ('Draft', 'Active')
 		ORDER BY CASE WHEN status = 'Draft' THEN 0 ELSE 1 END, version DESC
 		LIMIT 1
-	`), site).Scan(&versionID, &config)
+	`), site).Scan(&versionID, &config, &status, &storedBaseVersionID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 
 	snapshot, err := doctype.ParseConfig(config)
 	if err != nil {
-		return nil, "", fmt.Errorf("parsing draft head snapshot %s: %w", versionID, err)
+		return nil, "", "", fmt.Errorf("parsing draft head snapshot %s: %w", versionID, err)
 	}
-	return snapshot, versionID, nil
+	baseVersionID := versionID
+	if status == "Draft" {
+		baseVersionID = storedBaseVersionID
+	}
+	return snapshot, versionID, baseVersionID, nil
 }
 
 // LoadActiveSnapshot returns the currently activated tenant configuration.
@@ -245,7 +256,65 @@ func (s *Store) LoadActiveSnapshotContext(ctx context.Context, site string) (*do
 // registry state when no version history exists), then inserts or replaces the
 // provided doctype in that snapshot.
 func (s *Store) BuildDraftSnapshot(reg *doctype.Registry, siteName string, dt *doctype.DocType) (*doctype.ConfigSnapshot, string, error) {
-	snapshot, baseVersionID, err := s.LoadDraftHeadSnapshot(siteName)
+	return s.BuildDraftSnapshotWith(reg, siteName, func(snapshot *doctype.ConfigSnapshot) error {
+		doctype.UpsertSnapshotDocType(snapshot, dt)
+		return nil
+	})
+}
+
+// EnsureSnapshotAccessConfiguration marks the access section as complete,
+// hydrating old snapshots from live tenant state when they contain no access
+// rows. This keeps pre-versioned tenants compatible while allowing later
+// drafts to express removals.
+func (s *Store) EnsureSnapshotAccessConfiguration(snapshot *doctype.ConfigSnapshot, siteName string) error {
+	if snapshot == nil {
+		return fmt.Errorf("access configuration requires a snapshot")
+	}
+	// Older snapshots may predate versioned access configuration. On the first
+	// edit, seed that section from live tenant state; later drafts preserve the
+	// edited snapshot rather than re-reading live authorization.
+	if !snapshot.AccessConfigPresent {
+		if len(snapshot.Roles) == 0 {
+			roles, err := s.LoadRoles(siteName)
+			if err != nil {
+				return fmt.Errorf("loading roles for draft snapshot: %w", err)
+			}
+			snapshot.Roles = roles
+		}
+		if len(snapshot.Permissions) == 0 {
+			permissions, err := s.LoadPermissions(siteName)
+			if err != nil {
+				return fmt.Errorf("loading permissions for draft snapshot: %w", err)
+			}
+			snapshot.Permissions = permissions
+		}
+		snapshot.AccessConfigPresent = true
+	}
+	ensureConfiguredAdminRole(snapshot)
+	return nil
+}
+
+func ensureConfiguredAdminRole(snapshot *doctype.ConfigSnapshot) {
+	if snapshot == nil || strings.TrimSpace(doctype.AdminRole) == "" {
+		return
+	}
+	for _, role := range snapshot.Roles {
+		if role != nil && strings.EqualFold(strings.TrimSpace(role.Name), doctype.AdminRole) {
+			return
+		}
+	}
+	snapshot.Roles = append(snapshot.Roles, &doctype.Role{Name: doctype.AdminRole, WorkspaceAccess: true})
+	sort.Slice(snapshot.Roles, func(i, j int) bool { return snapshot.Roles[i].Name < snapshot.Roles[j].Name })
+}
+
+// BuildDraftSnapshotWith loads the current draft head (or live configuration
+// when version history does not exist), then applies one tenant-config change
+// without mutating live rows or the runtime registry.
+func (s *Store) BuildDraftSnapshotWith(reg *doctype.Registry, siteName string, apply func(*doctype.ConfigSnapshot) error) (*doctype.ConfigSnapshot, string, error) {
+	if apply == nil {
+		return nil, "", fmt.Errorf("draft snapshot change is required")
+	}
+	snapshot, _, baseVersionID, err := s.LoadDraftHeadSnapshotAndBase(siteName)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, "", err
@@ -256,8 +325,13 @@ func (s *Store) BuildDraftSnapshot(reg *doctype.Registry, siteName string, dt *d
 		}
 		baseVersionID = ""
 	}
+	if err := s.EnsureSnapshotAccessConfiguration(snapshot, siteName); err != nil {
+		return nil, "", err
+	}
 
-	doctype.UpsertSnapshotDocType(snapshot, dt)
+	if err := apply(snapshot); err != nil {
+		return nil, "", err
+	}
 	return snapshot, baseVersionID, nil
 }
 
@@ -899,22 +973,26 @@ func (s *Store) CollectSnapshot(reg *doctype.Registry, site string) (*doctype.Co
 	if err != nil {
 		return nil, err
 	}
-	return &doctype.ConfigSnapshot{
-		DocTypes:          doctypes,
-		Roles:             roles,
-		Permissions:       permissions,
-		Views:             views,
-		Scripts:           scripts,
-		Metrics:           head.Metrics,
-		Dashboards:        head.Dashboards,
-		Queries:           head.Queries,
-		Commands:          head.Commands,
-		PrintFormats:      head.PrintFormats,
-		MinKoraVersion:    head.MinKoraVersion,
-		ScheduledJobs:     head.ScheduledJobs,
-		Modules:           head.Modules,
-		PublishedBindings: head.PublishedBindings,
-	}, nil
+	snapshot := &doctype.ConfigSnapshot{
+		DocTypes:            doctypes,
+		Roles:               roles,
+		Permissions:         permissions,
+		Views:               views,
+		Scripts:             scripts,
+		Metrics:             head.Metrics,
+		Dashboards:          head.Dashboards,
+		Queries:             head.Queries,
+		Commands:            head.Commands,
+		PrintFormats:        head.PrintFormats,
+		MinKoraVersion:      head.MinKoraVersion,
+		ScheduledJobs:       head.ScheduledJobs,
+		Modules:             head.Modules,
+		PublishedBindings:   head.PublishedBindings,
+		WorkflowDefinitions: append([]contract.WorkflowDefinition(nil), head.WorkflowDefinitions...),
+		AccessConfigPresent: true,
+	}
+	ensureConfiguredAdminRole(snapshot)
+	return snapshot, nil
 }
 
 // activeHead returns the active snapshot of a site, or an empty one when it has none.
@@ -1221,8 +1299,28 @@ func (s *Store) activateSnapshot(tx *sql.Tx, snapshot *doctype.ConfigSnapshot, s
 	if advanceRevision == nil {
 		return fmt.Errorf("activation requires a revision update")
 	}
+	if snapshot.AccessConfigPresent {
+		adminRolePresent := false
+		for _, role := range snapshot.Roles {
+			if role != nil && strings.EqualFold(strings.TrimSpace(role.Name), doctype.AdminRole) {
+				adminRolePresent = true
+				break
+			}
+		}
+		if !adminRolePresent {
+			return fmt.Errorf("complete access configuration must retain the %s role", doctype.AdminRole)
+		}
+	}
 	if err := advanceRevision(); err != nil {
 		return err
+	}
+	if snapshot.AccessConfigPresent {
+		if _, err := tx.Exec(db.Rebind(dialect, "DELETE FROM _kora_permission WHERE site = ?"), siteName); err != nil {
+			return fmt.Errorf("replacing tenant permissions during activation: %w", err)
+		}
+		if _, err := tx.Exec(db.Rebind(dialect, "DELETE FROM _kora_role WHERE site = ?"), siteName); err != nil {
+			return fmt.Errorf("replacing tenant roles during activation: %w", err)
+		}
 	}
 	// Step 1: Save all doctypes using the transaction.
 	for _, dt := range snapshot.DocTypes {
@@ -1232,12 +1330,12 @@ func (s *Store) activateSnapshot(tx *sql.Tx, snapshot *doctype.ConfigSnapshot, s
 	}
 
 	// Step 2: Save roles, permissions, and analytics metrics.
-	if len(snapshot.Roles) > 0 {
+	if snapshot.AccessConfigPresent || len(snapshot.Roles) > 0 {
 		if err := s.SaveRolesTx(tx, snapshot.Roles, siteName); err != nil {
 			return fmt.Errorf("saving roles during activation: %w", err)
 		}
 	}
-	if len(snapshot.Permissions) > 0 {
+	if snapshot.AccessConfigPresent || len(snapshot.Permissions) > 0 {
 		if err := s.SavePermissionsTx(tx, snapshot.Permissions, siteName); err != nil {
 			return fmt.Errorf("saving permissions during activation: %w", err)
 		}

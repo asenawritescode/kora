@@ -514,9 +514,6 @@ func ValidateProvisionTenant(cmd ProvisionTenant) error {
 	if len(cmd.BootstrapAdminEmail) < 3 || len(cmd.BootstrapAdminEmail) > 254 {
 		return fmt.Errorf("bootstrap administrator email must be between 3 and 254 bytes")
 	}
-	if utf8.RuneCountInString(cmd.BootstrapAdminFullName) > 120 {
-		return fmt.Errorf("bootstrap administrator name must be 120 characters or fewer")
-	}
 	if len(cmd.BootstrapAdminSubject) < 3 || len(cmd.BootstrapAdminSubject) > 160 {
 		return fmt.Errorf("bootstrap administrator Cloud subject must be between 3 and 160 bytes")
 	}

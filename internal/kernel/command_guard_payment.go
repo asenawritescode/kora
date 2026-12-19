@@ -19,10 +19,11 @@ import (
 var paymentRefField = regexp.MustCompile(`^\$(input|item)\.[A-Za-z_][A-Za-z0-9_]*$`)
 
 type GuardPayment struct {
-	ForEach   string `yaml:"for_each" json:"for_each"`
-	Reference string `yaml:"reference" json:"reference"`
-	Amount    string `yaml:"amount" json:"amount"`
-	Currency  string `yaml:"currency" json:"currency"`
+	ForEach       string   `yaml:"for_each" json:"for_each"`
+	Reference     string   `yaml:"reference" json:"reference"`
+	Amount        string   `yaml:"amount" json:"amount"`
+	Currency      string   `yaml:"currency" json:"currency"`
+	SettlesAtTill []string `yaml:"settles_at_till,omitempty" json:"settles_at_till,omitempty"`
 }
 
 func (c *CommandResource) validatePaymentGuard(index int, p *GuardPayment) error {

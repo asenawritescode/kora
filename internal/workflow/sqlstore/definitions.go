@@ -55,16 +55,22 @@ func DefinitionSchemaStatements(dialect db.Dialect) ([]string, error) {
 		return []string{
 			`CREATE TABLE IF NOT EXISTS _kora_workflow_definition (tenant_id TEXT NOT NULL, definition_id TEXT NOT NULL, version INTEGER NOT NULL, digest TEXT NOT NULL, definition_json TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (tenant_id, definition_id, version))`,
 			`CREATE TABLE IF NOT EXISTS _kora_workflow_publish_receipt (tenant_id TEXT NOT NULL, actor_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, command_digest TEXT NOT NULL, definition_id TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (tenant_id, actor_id, idempotency_key))`,
+			`CREATE TABLE IF NOT EXISTS _kora_workflow_definition_active (tenant_id TEXT NOT NULL, definition_id TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (tenant_id, definition_id))`,
+			`CREATE TABLE IF NOT EXISTS _kora_workflow_config_activation (tenant_id TEXT NOT NULL PRIMARY KEY, activated_by TEXT NOT NULL, activated_at TEXT NOT NULL)`,
 		}, nil
 	case "postgres":
 		return []string{
 			`CREATE TABLE IF NOT EXISTS _kora_workflow_definition (tenant_id TEXT NOT NULL, definition_id TEXT NOT NULL, version BIGINT NOT NULL, digest CHAR(64) NOT NULL, definition_json JSONB NOT NULL, created_by TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (tenant_id, definition_id, version))`,
 			`CREATE TABLE IF NOT EXISTS _kora_workflow_publish_receipt (tenant_id TEXT NOT NULL, actor_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, command_digest CHAR(64) NOT NULL, definition_id TEXT NOT NULL, version BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (tenant_id, actor_id, idempotency_key))`,
+			`CREATE TABLE IF NOT EXISTS _kora_workflow_definition_active (tenant_id TEXT NOT NULL, definition_id TEXT NOT NULL, version BIGINT NOT NULL, PRIMARY KEY (tenant_id, definition_id))`,
+			`CREATE TABLE IF NOT EXISTS _kora_workflow_config_activation (tenant_id TEXT NOT NULL PRIMARY KEY, activated_by TEXT NOT NULL, activated_at TIMESTAMPTZ NOT NULL)`,
 		}, nil
 	case "mysql":
 		return []string{
 			`CREATE TABLE IF NOT EXISTS _kora_workflow_definition (tenant_id VARCHAR(160) NOT NULL, definition_id VARCHAR(64) NOT NULL, version BIGINT NOT NULL, digest CHAR(64) NOT NULL, definition_json JSON NOT NULL, created_by VARCHAR(160) NOT NULL, created_at DATETIME(6) NOT NULL, PRIMARY KEY (tenant_id, definition_id, version)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 			`CREATE TABLE IF NOT EXISTS _kora_workflow_publish_receipt (tenant_id VARCHAR(160) NOT NULL, actor_id VARCHAR(160) NOT NULL, idempotency_key VARCHAR(160) NOT NULL, command_digest CHAR(64) NOT NULL, definition_id VARCHAR(64) NOT NULL, version BIGINT NOT NULL, created_at DATETIME(6) NOT NULL, PRIMARY KEY (tenant_id, actor_id, idempotency_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+			`CREATE TABLE IF NOT EXISTS _kora_workflow_definition_active (tenant_id VARCHAR(160) NOT NULL, definition_id VARCHAR(64) NOT NULL, version BIGINT NOT NULL, PRIMARY KEY (tenant_id, definition_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+			`CREATE TABLE IF NOT EXISTS _kora_workflow_config_activation (tenant_id VARCHAR(160) NOT NULL PRIMARY KEY, activated_by VARCHAR(160) NOT NULL, activated_at DATETIME(6) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported workflow definition dialect %q", dialect.DriverName())
@@ -117,6 +123,42 @@ func (s *DefinitionStore) retireLifecycleDefinitions(ctx context.Context) error 
 	}
 	if _, err := s.database.ExecContext(ctx, query); err != nil {
 		return fmt.Errorf("retire obsolete lifecycle workflow definitions: %w", err)
+	}
+	return nil
+}
+
+func (s *DefinitionStore) hasConfigurationActivation(ctx context.Context, queryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, tenant contract.TenantID) (bool, error) {
+	var marker int
+	err := queryer.QueryRowContext(ctx, db.Rebind(s.dialect, `SELECT 1 FROM _kora_workflow_config_activation WHERE tenant_id = ?`), string(tenant)).Scan(&marker)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read workflow config activation state: %w", err)
+	}
+	return true, nil
+}
+
+func (s *DefinitionStore) activateDefinitionTx(ctx context.Context, tx *sql.Tx, tenant contract.TenantID, id contract.DefinitionID, version uint32) error {
+	query := `INSERT INTO _kora_workflow_definition_active (tenant_id, definition_id, version) VALUES (?, ?, ?) ON CONFLICT (tenant_id, definition_id) DO UPDATE SET version = excluded.version`
+	if s.dialect.DriverName() == "mysql" {
+		query = `INSERT INTO _kora_workflow_definition_active (tenant_id, definition_id, version) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE version = VALUES(version)`
+	}
+	if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, query), string(tenant), string(id), version); err != nil {
+		return fmt.Errorf("activate workflow definition %s@%d: %w", id, version, err)
+	}
+	return nil
+}
+
+func (s *DefinitionStore) markConfigurationActivationTx(ctx context.Context, tx *sql.Tx, tenant contract.TenantID, actor contract.PrincipalID, now time.Time) error {
+	query := `INSERT INTO _kora_workflow_config_activation (tenant_id, activated_by, activated_at) VALUES (?, ?, ?) ON CONFLICT (tenant_id) DO UPDATE SET activated_by = excluded.activated_by, activated_at = excluded.activated_at`
+	if s.dialect.DriverName() == "mysql" {
+		query = `INSERT INTO _kora_workflow_config_activation (tenant_id, activated_by, activated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE activated_by = VALUES(activated_by), activated_at = VALUES(activated_at)`
+	}
+	if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, query), string(tenant), string(actor), now.UTC()); err != nil {
+		return fmt.Errorf("record workflow configuration activation: %w", err)
 	}
 	return nil
 }
@@ -212,6 +254,9 @@ func (s *DefinitionStore) PublishDefinition(ctx context.Context, tenant contract
 		}
 		return contract.DefinitionVersionRef{}, fmt.Errorf("insert workflow publish receipt: %w", err)
 	}
+	if err := s.activateDefinitionTx(ctx, tx, tenant, definition.ID, definition.Version); err != nil {
+		return contract.DefinitionVersionRef{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		if ref, found, lookupErr := s.lookupPublishReceipt(ctx, tenant, actor, key, digest); found || lookupErr != nil {
 			return ref, lookupErr
@@ -287,10 +332,21 @@ func (s *DefinitionStore) ListLatestDefinitions(ctx context.Context, tenant cont
 	if _, err := contract.ParseTenantID(string(tenant)); err != nil {
 		return nil, fmt.Errorf("workflow tenant: %w", err)
 	}
+	configured, err := s.hasConfigurationActivation(ctx, s.database, tenant)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT d.definition_id, d.version, d.digest FROM _kora_workflow_definition d
 		INNER JOIN (SELECT definition_id, MAX(version) AS version FROM _kora_workflow_definition WHERE tenant_id = ? GROUP BY definition_id) latest
 		ON latest.definition_id = d.definition_id AND latest.version = d.version WHERE d.tenant_id = ? ORDER BY d.definition_id`
-	rows, err := s.database.QueryContext(ctx, db.Rebind(s.dialect, query), string(tenant), string(tenant))
+	args := []any{string(tenant), string(tenant)}
+	if configured {
+		query = `SELECT d.definition_id, d.version, d.digest FROM _kora_workflow_definition_active a
+			INNER JOIN _kora_workflow_definition d ON d.tenant_id = a.tenant_id AND d.definition_id = a.definition_id AND d.version = a.version
+			WHERE a.tenant_id = ? ORDER BY a.definition_id`
+		args = []any{string(tenant)}
+	}
+	rows, err := s.database.QueryContext(ctx, db.Rebind(s.dialect, query), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list latest workflow definitions: %w", err)
 	}
@@ -316,8 +372,17 @@ func (s *DefinitionStore) GetStatusPolicyInTx(ctx context.Context, tx *sql.Tx, t
 	if s == nil || tx == nil || s.dialect == nil || table == "" {
 		return nil, false, fmt.Errorf("workflow status-policy lookup requires transaction, tenant, and table")
 	}
+	configured, err := s.hasConfigurationActivation(ctx, tx, tenant)
+	if err != nil {
+		return nil, false, err
+	}
 	query := `SELECT d.definition_id,d.version,d.digest,d.definition_json FROM _kora_workflow_definition d INNER JOIN (SELECT definition_id,MAX(version) AS version FROM _kora_workflow_definition WHERE tenant_id=? GROUP BY definition_id) latest ON latest.definition_id=d.definition_id AND latest.version=d.version WHERE d.tenant_id=? ORDER BY d.definition_id`
-	rows, err := tx.QueryContext(ctx, db.Rebind(s.dialect, query), string(tenant), string(tenant))
+	args := []any{string(tenant), string(tenant)}
+	if configured {
+		query = `SELECT d.definition_id,d.version,d.digest,d.definition_json FROM _kora_workflow_definition_active a INNER JOIN _kora_workflow_definition d ON d.tenant_id=a.tenant_id AND d.definition_id=a.definition_id AND d.version=a.version WHERE a.tenant_id=? ORDER BY a.definition_id`
+		args = []any{string(tenant)}
+	}
+	rows, err := tx.QueryContext(ctx, db.Rebind(s.dialect, query), args...)
 	if err != nil {
 		return nil, false, fmt.Errorf("query published status actions: %w", err)
 	}
@@ -372,8 +437,7 @@ func (s *DefinitionStore) GetStatusPolicyInTx(ctx context.Context, tx *sql.Tx, t
 	return policy, len(policy.Transitions) > 0, nil
 }
 
-// ImportedBatch is one validated set of v2 definitions published by one actor
-// at one instant, as a config import or a package activation does.
+// ImportedBatch is one validated tenant configuration batch.
 type ImportedBatch struct {
 	Tenant      contract.TenantID
 	Actor       contract.PrincipalID
@@ -381,11 +445,10 @@ type ImportedBatch struct {
 	Now         time.Time
 }
 
-// PublishImportedBatch atomically publishes a validated set of v2 definitions
-// from a tenant configuration import. Matching immutable rows make retries
-// safe; conflicts roll back the whole batch.
+// PublishImportedBatch atomically reconciles the active definition set from a
+// full tenant configuration snapshot. Immutable history is retained.
 func (s *DefinitionStore) PublishImportedBatch(ctx context.Context, tenant contract.TenantID, actor contract.PrincipalID, definitions []contract.WorkflowDefinition, now time.Time) error {
-	if s == nil || s.database == nil || s.dialect == nil || ctx == nil {
+	if s == nil || s.database == nil {
 		return fmt.Errorf("workflow definition import dependencies are incomplete")
 	}
 	tx, err := s.database.BeginTx(ctx, nil)
@@ -402,9 +465,9 @@ func (s *DefinitionStore) PublishImportedBatch(ctx context.Context, tenant contr
 	return nil
 }
 
-// PublishImportedBatchTx writes the batch inside the caller's transaction, so
-// it commits or rolls back with that transaction. Conflicts are returned as
-// contract.CodeConflict errors and leave the transaction for the caller to roll back.
+// PublishImportedBatchTx installs all immutable definitions and their active
+// tenant set in the caller's transaction, so package activation and config
+// publication cannot expose mismatched workflow versions.
 func (s *DefinitionStore) PublishImportedBatchTx(ctx context.Context, tx *sql.Tx, batch ImportedBatch) error {
 	if s == nil || s.dialect == nil || tx == nil || ctx == nil {
 		return fmt.Errorf("workflow definition import dependencies are incomplete")
@@ -418,44 +481,47 @@ func (s *DefinitionStore) PublishImportedBatchTx(ctx context.Context, tx *sql.Tx
 	if batch.Now.IsZero() {
 		return fmt.Errorf("workflow definition import time is required")
 	}
+	seen := make(map[contract.DefinitionID]struct{}, len(batch.Definitions))
 	for _, definition := range batch.Definitions {
-		if err := s.publishImportedDefinition(ctx, tx, batch, definition); err != nil {
+		if definition.ID == "" || definition.Version == 0 || len(definition.Steps) == 0 {
+			return fmt.Errorf("batch contains an invalid workflow definition")
+		}
+		if _, err := contract.ParseDefinitionID(string(definition.ID)); err != nil {
+			return err
+		}
+		if _, exists := seen[definition.ID]; exists {
+			return contract.NewError(contract.CodeConflict, "configuration contains duplicate workflow definition IDs")
+		}
+		seen[definition.ID] = struct{}{}
+		body, err := json.Marshal(definition)
+		if err != nil {
+			return err
+		}
+		digest, err := workflow.DefinitionDigest(definition)
+		if err != nil {
+			return fmt.Errorf("digest imported workflow definition: %w", err)
+		}
+		var existing string
+		err = tx.QueryRowContext(ctx, db.Rebind(s.dialect, `SELECT digest FROM _kora_workflow_definition WHERE tenant_id=? AND definition_id=? AND version=?`), string(batch.Tenant), string(definition.ID), definition.Version).Scan(&existing)
+		if err == nil {
+			if existing != digest {
+				return contract.NewError(contract.CodeConflict, "imported workflow definition conflicts with an existing immutable version")
+			}
+		} else if errors.Is(err, sql.ErrNoRows) {
+			if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_definition (tenant_id,definition_id,version,digest,definition_json,created_by,created_at) VALUES (?,?,?,?,?,?,?)`), string(batch.Tenant), string(definition.ID), definition.Version, digest, string(body), string(batch.Actor), batch.Now.UTC()); err != nil {
+				return fmt.Errorf("insert imported workflow definition %s: %w", definition.ID, err)
+			}
+		} else {
+			return fmt.Errorf("check imported workflow definition: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, db.Rebind(s.dialect, `DELETE FROM _kora_workflow_definition_active WHERE tenant_id=?`), string(batch.Tenant)); err != nil {
+		return fmt.Errorf("replace active workflow configuration: %w", err)
+	}
+	for _, definition := range batch.Definitions {
+		if err := s.activateDefinitionTx(ctx, tx, batch.Tenant, definition.ID, definition.Version); err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-// publishImportedDefinition inserts one immutable version, or accepts an
-// identical version that is already published.
-func (s *DefinitionStore) publishImportedDefinition(ctx context.Context, tx *sql.Tx, batch ImportedBatch, definition contract.WorkflowDefinition) error {
-	if definition.ID == "" || definition.Version == 0 || len(definition.Steps) == 0 {
-		return fmt.Errorf("batch contains an invalid workflow definition")
-	}
-	if _, err := contract.ParseDefinitionID(string(definition.ID)); err != nil {
-		return err
-	}
-	body, err := json.Marshal(definition)
-	if err != nil {
-		return err
-	}
-	digest, err := workflow.DefinitionDigest(definition)
-	if err != nil {
-		return fmt.Errorf("digest imported workflow definition: %w", err)
-	}
-	var existing string
-	err = tx.QueryRowContext(ctx, db.Rebind(s.dialect, `SELECT digest FROM _kora_workflow_definition WHERE tenant_id=? AND definition_id=? AND version=?`), string(batch.Tenant), string(definition.ID), definition.Version).Scan(&existing)
-	if err == nil {
-		if existing != digest {
-			return contract.NewError(contract.CodeConflict, "imported workflow definition conflicts with an existing immutable version")
-		}
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("check imported workflow definition: %w", err)
-	}
-	if _, err = tx.ExecContext(ctx, db.Rebind(s.dialect, `INSERT INTO _kora_workflow_definition (tenant_id,definition_id,version,digest,definition_json,created_by,created_at) VALUES (?,?,?,?,?,?,?)`), string(batch.Tenant), string(definition.ID), definition.Version, digest, string(body), string(batch.Actor), batch.Now.UTC()); err != nil {
-		return fmt.Errorf("insert imported workflow definition %s: %w", definition.ID, err)
-	}
-	return nil
+	return s.markConfigurationActivationTx(ctx, tx, batch.Tenant, batch.Actor, batch.Now)
 }

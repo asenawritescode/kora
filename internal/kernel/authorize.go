@@ -41,6 +41,9 @@ func authorize(reg *doctype.Registry, op Operation, def CommandDefinition) *cont
 			return contract.NewError(contract.CodeValidationFailed, "append-only records cannot be changed")
 		}
 	}
+	if op.Command == CommandWorkflowStatusTransition {
+		return authorizeWorkflowStatusTransition(op, reg.Get(doctypeName))
+	}
 	permission, err := bundleAuthorizationPermission(op, reg, doctypeName, def.AuthorizesWith)
 	if err != nil {
 		return err
@@ -88,4 +91,31 @@ func decideOperationResource(op Operation, reg *doctype.Registry, dt *doctype.Do
 		return policy.Decision{}, contract.NewError(contract.CodeNotFound, "resource not found")
 	}
 	return policy.DecideForBusinessScope(op.Context.Execution, reg, dt.Name, operation, op.Context.BusinessScope, dt.BusinessScopePolicy == contract.ScopeEntityOwned)
+}
+
+// authorizeWorkflowStatusTransition is an internal worker command. Its grant
+// is issued only to the registered workflow action, never inherited from a
+// human's DocType role or an HTTP/API request. Entity-owned records require an
+// exact business-scope grant. Owner-only grants are rejected here because the
+// generic authorization stage has not loaded the record owner yet.
+func authorizeWorkflowStatusTransition(op Operation, dt *doctype.DocType) *contract.Error {
+	if dt == nil || op.Context.Source != SourceWorker {
+		return ErrPermission
+	}
+	execution := op.Context.Execution
+	if !execution.Valid() || execution.Tenant() != op.Context.TenantID || execution.Actor().PrincipalID != op.Context.Actor.PrincipalID || execution.Actor().PrincipalType != op.Context.Actor.PrincipalType {
+		return ErrPermission
+	}
+	if dt.BusinessScopePolicy == contract.ScopeEntityOwned {
+		grant, ok := execution.GrantForScope("workflow.status", "submit", op.Context.BusinessScope)
+		if !ok || grant.OwnerOnly {
+			return ErrPermission
+		}
+		return nil
+	}
+	grant, ok := execution.GrantFor("workflow.status", "submit")
+	if !ok || grant.OwnerOnly {
+		return ErrPermission
+	}
+	return nil
 }

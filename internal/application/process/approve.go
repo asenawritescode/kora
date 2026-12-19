@@ -227,9 +227,18 @@ func workflowOperation(exec policy.Execution, request requests.ResponseContext, 
 	if err != nil {
 		return kernel.Operation{}, contract.NewError(contract.CodeInternal, "could not encode registered workflow transition")
 	}
+	// The manager's current response authorization has already been prepared.
+	// Execute the statically registered domain action through the worker-only
+	// status command and attach its narrow action grant while preserving the
+	// human actor for audit history.
+	grants := append(exec.Grants(), policy.Grant{Resource: "workflow.status", Operation: "submit"})
+	actionExecution, err := policy.NewVerifiedExecutionWithGrants(exec.Tenant(), actor, grants)
+	if err != nil {
+		return kernel.Operation{}, contract.NewError(contract.CodePermissionDenied, "registered workflow status action execution could not be authorized")
+	}
 	return kernel.Operation{Command: kernel.CommandWorkflowStatusTransition, Payload: payload, Context: kernel.OperationContext{
-		Site: actor.Site, TenantID: exec.Tenant(), Execution: exec, Actor: actor, User: user,
-		UserRole: primaryRole, Roles: append([]string(nil), actor.Roles...), Source: kernel.SourceHTTP,
+		Site: actor.Site, TenantID: exec.Tenant(), Execution: actionExecution, Actor: actor, User: user,
+		UserRole: primaryRole, Roles: append([]string(nil), actor.Roles...), Source: kernel.SourceWorker,
 		IdempotencyKey: string(key),
 	}}, nil
 }

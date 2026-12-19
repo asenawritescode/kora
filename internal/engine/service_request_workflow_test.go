@@ -43,7 +43,7 @@ func TestServiceRequestUrgentWorkflowSurvivesRestartAndClosesRequest(t *testing.
 	tenant := contract.TenantID("tenant-" + strings.ToLower(contract.NewID()))
 	siteName := "service-request-workflow.example.test"
 	registry := doctype.NewRegistry()
-	if err := site.BootstrapSystemTables(database, dialect); err != nil {
+	if err := site.BootstrapSystemTables(t.Context(), database, dialect); err != nil {
 		t.Fatal("bootstrap tenant system tables:", err)
 	}
 	packPath := filepath.Join("..", "..", "config", "servicerequest")
@@ -426,7 +426,7 @@ func assembleServiceRequestWorkflow(t *testing.T, loaded *knet.LoadedSite, diale
 		}
 		return servicerequest.NewRequestAuthorizer(direct, store, registry, policies)
 	}
-	requestService, _, err := composeRequests(loaded.DB, dialect, loaded.Registry, requestAuthorizer)
+	requestService, _, err := composeRequests(loaded.DB, dialect, loaded.Registry, requestAuthorizer, nil)
 	if err != nil {
 		t.Fatal("compose Service Request policy:", err)
 	}
@@ -443,7 +443,7 @@ func assembleServiceRequestWorkflow(t *testing.T, loaded *knet.LoadedSite, diale
 		{Resource: servicerequest.WorkflowApprovalSubmitGrant, Operation: "submit"},
 		{Resource: servicerequest.WorkflowAssignmentSubmitGrant, Operation: "submit"},
 	}
-	worker, definitions, instances, err := configureTenantWorkflow(t.Context(), cfg, loaded, dialect, requestService, admission, domainKernel)
+	worker, definitions, instances, err := configureTenantWorkflow(t.Context(), cfg, loaded, tenantWorkflowDeps{dialect: dialect, requests: requestService, admission: admission, domainKernel: domainKernel})
 	if err != nil {
 		t.Fatal("configure tenant Service Request workflow:", err)
 	}
