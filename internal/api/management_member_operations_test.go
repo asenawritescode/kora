@@ -25,6 +25,11 @@ func (s *memberPlannerStub) PlanMember(_ context.Context, tenant contract.Tenant
 	return s.plan, s.err
 }
 
+func (s *memberPlannerStub) ListAssignableRoles(_ context.Context, tenant contract.TenantID) (contract.TenantMemberRoles, error) {
+	s.tenant = tenant
+	return contract.TenantMemberRoles{Roles: []string{"Cashier", "Front Desk"}}, s.err
+}
+
 func memberRouter(t *testing.T, service ManagementOperationService, planner ManagementTenantMemberPlanner, capabilities map[ManagementCapability]bool) (*gin.Engine, error) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -33,8 +38,12 @@ func memberRouter(t *testing.T, service ManagementOperationService, planner Mana
 		t.Fatal(err)
 	}
 	router := gin.New()
+	var lister ManagementTenantMemberRoleLister
+	if roleLister, ok := planner.(ManagementTenantMemberRoleLister); ok {
+		lister = roleLister
+	}
 	err = handler.RegisterOperations(router, ManagementOperationRoutes{
-		Service: service, Caller: "cloud-control-plane", Capabilities: capabilities, WorkerReady: true, MemberPlanner: planner,
+		Service: service, Caller: "cloud-control-plane", Capabilities: capabilities, WorkerReady: true, MemberPlanner: planner, MemberRoleLister: lister,
 	})
 	return router, err
 }
@@ -100,6 +109,27 @@ func TestManagementMemberPlanRouteIsSynchronousAndTenantScoped(t *testing.T) {
 				t.Fatalf("planner saw tenant=%q request=%+v", test.planner.tenant, test.planner.request)
 			}
 		})
+	}
+}
+
+func TestManagementMemberRolesRouteReturnsTenantScopedNames(t *testing.T) {
+	planner := &memberPlannerStub{}
+	router, err := memberRouter(t, &managementOperationServiceStub{}, planner, memberCapabilities(ManagementMemberRolesCapability))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/management/v2/tenants/tenant-a/members/roles", nil)
+	request.Header.Set("Authorization", "Bearer separate-management-secret")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || planner.tenant != "tenant-a" {
+		t.Fatalf("status=%d tenant=%q body=%s", response.Code, planner.tenant, response.Body.String())
+	}
+	var envelope struct {
+		Data contract.TenantMemberRoles `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || len(envelope.Data.Roles) != 2 || envelope.Data.Roles[0] != "Cashier" {
+		t.Fatalf("roles=%+v err=%v", envelope.Data, err)
 	}
 }
 

@@ -260,6 +260,7 @@ func assembleManagementOperationRuntime(ctx context.Context, opts managementRunt
 		api.ManagementModuleLifecycle:       true,
 		api.ManagementMemberRevoke:          true,
 		api.ManagementMemberPlanCapability:  true,
+		api.ManagementMemberRolesCapability: true,
 		api.ManagementMemberGrantCapability: true,
 	}
 	if opts.packageResolver != nil {
@@ -332,6 +333,7 @@ func assembleManagementOperationRuntime(ctx context.Context, opts managementRunt
 			ModuleLifecyclePlanner: moduleLifecycleExecutor,
 			ModuleInspector:        moduleLifecycleExecutor,
 			MemberPlanner:          memberExecutor,
+			MemberRoleLister:       memberExecutor,
 		},
 		worker: worker,
 		config: management.WorkerConfig{Owner: owner, Deployment: contract.DeploymentID(opts.deploymentID), Concurrency: 2, Lease: 30 * time.Second, Sweep: managementWorkerSweep, Wake: operationStore.wake.Subscribe()},

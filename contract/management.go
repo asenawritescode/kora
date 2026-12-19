@@ -3,6 +3,7 @@ package contract
 import (
 	"fmt"
 	"net/mail"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
@@ -39,6 +40,7 @@ const (
 	ManagementCapabilityTenantInvitationRetry ManagementCapability = "tenant.invitation.reconcile"
 	ManagementCapabilityModuleLifecycle       ManagementCapability = "tenant.module.lifecycle"
 	ManagementCapabilityTenantMemberPlan      ManagementCapability = "tenant.member.plan"
+	ManagementCapabilityTenantMemberRoles     ManagementCapability = "tenant.member.roles.read"
 	ManagementCapabilityTenantMemberGrant     ManagementCapability = "tenant.member.grant"
 	ManagementCapabilityTenantMemberRevoke    ManagementCapability = "tenant.member.revoke"
 	ManagementCapabilityOperationRead         ManagementCapability = "operation.read"
@@ -66,7 +68,7 @@ func ValidateManagementCapabilitiesV2(value ManagementCapabilitiesV2) error {
 		ManagementCapabilityTenantInvitation:      {},
 		ManagementCapabilityTenantInvitationRetry: {},
 		ManagementCapabilityModuleLifecycle:       {},
-		ManagementCapabilityTenantMemberPlan:      {}, ManagementCapabilityTenantMemberGrant: {}, ManagementCapabilityTenantMemberRevoke: {},
+		ManagementCapabilityTenantMemberPlan:      {}, ManagementCapabilityTenantMemberRoles: {}, ManagementCapabilityTenantMemberGrant: {}, ManagementCapabilityTenantMemberRevoke: {},
 		ManagementCapabilityOperationRead: {},
 	}
 	seen := make(map[ManagementCapability]struct{}, len(value.Capabilities))
@@ -92,6 +94,20 @@ type ManagedOperation struct {
 	State            OperationState `json:"state"`
 	ObservedRevision Revision       `json:"observed_revision,omitempty"`
 	Error            *Error         `json:"error,omitempty"`
+}
+
+//contract:wire:v2
+type TenantBrandingSeed struct {
+	//contract:maxLength=255
+	AppName string `json:"app_name,omitempty"`
+	//contract:maxLength=255
+	ShortName string `json:"short_name,omitempty"`
+	//contract:maxLength=255
+	LogoURL string `json:"logo_url,omitempty"`
+	//contract:pattern=^#[0-9A-Fa-f]{6}$
+	PrimaryColor string `json:"primary_color,omitempty"`
+	//contract:pattern=^#[0-9A-Fa-f]{6}$
+	AccentColor string `json:"accent_color,omitempty"`
 }
 
 //contract:wire:v2
@@ -142,12 +158,9 @@ type ProvisionTenant struct {
 	// and bidirectional-override characters are rejected.
 	//contract:maxLength=120
 	DisplayName string `json:"display_name,omitempty"`
-	// BootstrapAdminFullName is the optional name of the owner Cloud
-	// provisions as the bootstrap administrator. The Engine trims it and
-	// stores it as that administrator's full name. Absent keeps the
-	// "Administrator" default for commands written before this field.
-	//contract:maxLength=140
-	BootstrapAdminFullName string `json:"bootstrap_admin_full_name,omitempty"`
+	// Branding is an optional, validated white-label seed from Cloud. Tenant
+	// configuration remains Engine-owned after provisioning.
+	Branding *TenantBrandingSeed `json:"branding,omitempty"`
 }
 
 // MaxBootstrapAdminFullNameBytes caps ProvisionTenant.BootstrapAdminFullName
@@ -268,6 +281,32 @@ type TenantMemberPlan struct {
 	Allowed bool `json:"allowed"`
 	//contract:maxItems=8
 	Problems []TenantMemberProblem `json:"problems,omitempty"`
+}
+
+// TenantMemberRoles is a tenant-scoped list of roles that can be selected for
+// invitations. The Engine omits administrator roles; invitation planning and
+// grant still validate the chosen role against current tenant configuration.
+//
+//contract:wire:v2
+type TenantMemberRoles struct {
+	Roles []string `json:"roles"`
+}
+
+func ValidateTenantMemberRoles(value TenantMemberRoles) error {
+	if len(value.Roles) > 500 {
+		return fmt.Errorf("tenant member role list exceeds 500 entries")
+	}
+	seen := make(map[string]struct{}, len(value.Roles))
+	for _, role := range value.Roles {
+		if strings.TrimSpace(role) != role || role == "" || len(role) > 140 || strings.EqualFold(role, "Administrator") || strings.EqualFold(role, "admin") || strings.EqualFold(role, "owner") {
+			return fmt.Errorf("tenant member role list contains an invalid or nonassignable role")
+		}
+		if _, ok := seen[role]; ok {
+			return fmt.Errorf("tenant member role list contains duplicates")
+		}
+		seen[role] = struct{}{}
+	}
+	return nil
 }
 
 // GrantTenantMember starts a durable operation that creates or re-enables the
@@ -453,10 +492,11 @@ type PermissionGrant struct {
 }
 
 var (
-	managementRefPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{1,159}$`)
-	packageDigestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	managementAliasLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-	memberSubjectPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{2,139}$`)
+	managementRefPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{1,159}$`)
+	packageDigestPattern    = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	tenantBrandColorPattern = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+	managementAliasLabel    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	memberSubjectPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{2,139}$`)
 )
 
 // ValidateProvisionTenant enforces bounded, opaque allocation references and
@@ -517,6 +557,36 @@ func (cmd ProvisionTenant) validateNames() error {
 	}
 	if len(strings.TrimSpace(cmd.BootstrapAdminFullName)) > MaxBootstrapAdminFullNameBytes {
 		return fmt.Errorf("bootstrap admin full name must be %d bytes or fewer", MaxBootstrapAdminFullNameBytes)
+	}
+	if cmd.Branding != nil {
+		if err := ValidateTenantBrandingSeed(*cmd.Branding); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateTenantBrandingSeed accepts only bounded presentation data. URLs are
+// HTTPS-only so a Cloud partner cannot inject active content into tenant UI.
+func ValidateTenantBrandingSeed(seed TenantBrandingSeed) error {
+	for field, value := range map[string]string{"app_name": seed.AppName, "short_name": seed.ShortName, "logo_url": seed.LogoURL} {
+		if utf8.RuneCountInString(value) > 255 {
+			return fmt.Errorf("tenant branding %s must be 255 characters or fewer", field)
+		}
+	}
+	if strings.TrimSpace(seed.AppName) == "" && (seed.ShortName != "" || seed.LogoURL != "" || seed.PrimaryColor != "" || seed.AccentColor != "") {
+		return fmt.Errorf("tenant branding app_name is required when branding is supplied")
+	}
+	if seed.LogoURL != "" {
+		parsed, err := url.ParseRequestURI(seed.LogoURL)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+			return fmt.Errorf("tenant branding logo_url must be an HTTPS URL")
+		}
+	}
+	for field, value := range map[string]string{"primary_color": seed.PrimaryColor, "accent_color": seed.AccentColor} {
+		if value != "" && !tenantBrandColorPattern.MatchString(value) {
+			return fmt.Errorf("tenant branding %s must be a six-digit hex color", field)
+		}
 	}
 	return nil
 }

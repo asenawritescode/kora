@@ -53,6 +53,9 @@ type CreateSiteInput struct {
 	// shown on sign-in, in the sidebar and as the page title). Empty keeps the
 	// hostname-derived label. It never affects the hostname or database name.
 	DisplayName string
+	// Branding is a validated white-label seed supplied by typed Cloud
+	// provisioning. The tenant administrator owns subsequent changes.
+	Branding contract.TenantBrandingSeed
 
 	// Platform defaults for DB (filled by caller from env/StartupConfig).
 	PlatformDBHost     string
@@ -238,6 +241,9 @@ func CreateSite(ctx context.Context, input CreateSiteInput) (*CreateSiteResult, 
 		return nil, fmt.Errorf("invalid tenant display name: %w", err)
 	}
 	input.DisplayName = displayName
+	if err := contract.ValidateTenantBrandingSeed(input.Branding); err != nil {
+		return nil, fmt.Errorf("invalid tenant branding seed: %w", err)
+	}
 
 	// CLI setup commonly supplies only PlatformDBDSN. Open a short-lived
 	// platform connection for durable site discovery when no shared handle was
@@ -363,6 +369,12 @@ func CreateSite(ctx context.Context, input CreateSiteInput) (*CreateSiteResult, 
 
 	// Step 5b: Seed the workspace display name. A retry keeps whatever value
 	// is already stored so a later administrator rename is never reverted.
+	if err := seedTenantBrandingContext(ctx, db, dialect, input.Hostname, input.Branding); err != nil {
+		if isOwnedDB {
+			_ = db.Close()
+		}
+		return nil, fmt.Errorf("seeding tenant branding: %w", err)
+	}
 	if err := seedTenantDisplayNameContext(ctx, db, dialect, input.Hostname, input.DisplayName); err != nil {
 		if isOwnedDB {
 			_ = db.Close()
@@ -410,6 +422,39 @@ func openPlatformDB(ctx context.Context, input CreateSiteInput) (*sql.DB, error)
 		return nil, fmt.Errorf("connecting to platform database: %w", err)
 	}
 	return platform, nil
+}
+
+// seedTenantBrandingContext stores a validated white-label seed only when no
+// value exists yet. Retrying provisioning never overwrites a tenant admin's
+// branding changes.
+func seedTenantBrandingContext(ctx context.Context, db *sql.DB, dialect sqlDialect.QueryDialect, site string, branding contract.TenantBrandingSeed) error {
+	values := map[string]string{
+		"branding.app_name": branding.AppName, "branding.short_name": branding.ShortName,
+		"branding.logo_url": branding.LogoURL, "branding.primary_color": branding.PrimaryColor,
+		"branding.accent_color": branding.AccentColor,
+	}
+	driver, _ := dialect.(interface{ DriverName() string })
+	if driver == nil {
+		return errors.New("tenant branding seeding requires a known SQL dialect")
+	}
+	query := `INSERT INTO _kora_site_setting (site, setting_key, setting_value) VALUES (?, ?, ?)`
+	switch driver.DriverName() {
+	case "mysql":
+		query += ` ON DUPLICATE KEY UPDATE setting_value = setting_value`
+	case "postgres", "libsql":
+		query += ` ON CONFLICT (site, setting_key) DO NOTHING`
+	default:
+		return fmt.Errorf("tenant branding seeding does not support dialect %q", driver.DriverName())
+	}
+	for key, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, sqlDialect.Rebind(dialect, query), site, key, value); err != nil {
+			return fmt.Errorf("inserting %s: %w", key, err)
+		}
+	}
+	return nil
 }
 
 func registeredSiteID(ctx context.Context, platformDB *sql.DB, platformDBType, hostname string) (string, error) {

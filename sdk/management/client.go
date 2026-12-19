@@ -50,6 +50,14 @@ type Client interface {
 	RevokeTenantMember(context.Context, contract.TenantID, contract.RevokeTenantMember) (contract.ManagedOperation, error)
 }
 
+// TenantMemberRoleLister is an optional read-only capability used by UIs that
+// let an authorized workspace manager choose an invitation role. Kept separate
+// from Client to preserve compatibility with integrations that only implement
+// lifecycle and invitation operations.
+type TenantMemberRoleLister interface {
+	ListTenantMemberRoles(context.Context, contract.TenantID) (contract.TenantMemberRoles, error)
+}
+
 // TokenSource supplies a scoped service credential for each request. It must
 // not return managed-channel tenant credentials.
 type TokenSource interface {
@@ -375,6 +383,18 @@ func (c *httpClient) PlanTenantMember(ctx context.Context, tenant contract.Tenan
 	err := c.do(ctx, http.MethodPost, "/api/management/v2/tenants/"+url.PathEscape(string(tenant))+"/members/plan", http.StatusOK, request, &result)
 	if err == nil {
 		err = contract.ValidateTenantMemberPlan(result)
+	}
+	return result, err
+}
+
+func (c *httpClient) ListTenantMemberRoles(ctx context.Context, tenant contract.TenantID) (contract.TenantMemberRoles, error) {
+	if _, err := contract.ParseTenantID(string(tenant)); err != nil {
+		return contract.TenantMemberRoles{}, fmt.Errorf("validate tenant ID: %w", err)
+	}
+	var result contract.TenantMemberRoles
+	err := c.do(ctx, http.MethodGet, "/api/management/v2/tenants/"+url.PathEscape(string(tenant))+"/members/roles", http.StatusOK, nil, &result)
+	if err == nil {
+		err = contract.ValidateTenantMemberRoles(result)
 	}
 	return result, err
 }

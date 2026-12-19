@@ -102,3 +102,25 @@ func TestClientValidatesTenantMemberCommandsBeforeSending(t *testing.T) {
 		t.Fatalf("invalid member commands made %d HTTP calls", calls)
 	}
 }
+
+func TestClientListsTenantAssignableMemberRoles(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/api/management/v2/tenants/tenant-a/members/roles" {
+			t.Fatalf("request=%s %s", r.Method, r.URL.EscapedPath())
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": contract.TenantMemberRoles{Roles: []string{"Cashier", "Front Desk"}}})
+	}))
+	defer server.Close()
+	client, err := NewClient(Config{BaseURL: server.URL, Tokens: TokenSourceFunc(func(context.Context) (string, error) { return "token", nil })})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lister, ok := client.(TenantMemberRoleLister)
+	if !ok {
+		t.Fatal("HTTP client does not expose tenant role listing")
+	}
+	roles, err := lister.ListTenantMemberRoles(context.Background(), "tenant-a")
+	if err != nil || len(roles.Roles) != 2 || roles.Roles[1] != "Front Desk" {
+		t.Fatalf("roles=%+v err=%v", roles, err)
+	}
+}

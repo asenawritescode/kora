@@ -422,6 +422,27 @@ func TestManagementMemberPlanReportsTheSameProblems(t *testing.T) {
 	}
 }
 
+func TestManagementMemberRoleListingIsTenantScopedAndOmitsAdministrator(t *testing.T) {
+	env := newMemberTestEnv(t)
+	roles, err := env.executor.ListAssignableRoles(context.Background(), "tenant-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contract.ValidateTenantMemberRoles(roles); err != nil {
+		t.Fatalf("invalid roles: %v", err)
+	}
+	got := strings.Join(roles.Roles, ",")
+	if got != "Cashier,Stock Clerk" {
+		t.Fatalf("roles=%q want tenant-scoped, non-admin roles", got)
+	}
+	if env.released != 1 {
+		t.Fatalf("tenant runtime release count=%d want 1", env.released)
+	}
+	if _, err := env.executor.ListAssignableRoles(context.Background(), "tenant-missing"); err == nil {
+		t.Fatal("role listing succeeded for an inactive tenant")
+	}
+}
+
 func memberPlanRequest(email, role string) contract.PlanTenantMember {
 	return contract.PlanTenantMember{Meta: contract.CommandMeta{IdempotencyKey: "member-plan-01"}, Email: email, Roles: []string{role}}
 }
@@ -466,7 +487,7 @@ func TestManagementRuntimeAdvertisesTenantMemberCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !runtime.routes.Capabilities[api.ManagementMemberPlanCapability] || !runtime.routes.Capabilities[api.ManagementMemberGrantCapability] || runtime.routes.MemberPlanner == nil {
+	if !runtime.routes.Capabilities[api.ManagementMemberPlanCapability] || !runtime.routes.Capabilities[api.ManagementMemberRolesCapability] || !runtime.routes.Capabilities[api.ManagementMemberGrantCapability] || runtime.routes.MemberPlanner == nil || runtime.routes.MemberRoleLister == nil {
 		t.Fatalf("member capabilities were not composed: %+v", runtime.routes.Capabilities)
 	}
 }

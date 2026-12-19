@@ -42,6 +42,10 @@ type ManagementTenantMemberPlanner interface {
 	PlanMember(context.Context, contract.TenantID, contract.PlanTenantMember) (contract.TenantMemberPlan, error)
 }
 
+type ManagementTenantMemberRoleLister interface {
+	ListAssignableRoles(context.Context, contract.TenantID) (contract.TenantMemberRoles, error)
+}
+
 type ManagementModuleInspector interface {
 	InspectModules(context.Context, contract.TenantID) (contract.ModuleInspection, error)
 	InspectExecution(context.Context, contract.TenantID, string) (contract.ExecutionInspection, error)
@@ -64,6 +68,7 @@ const (
 	ManagementMemberRevoke          = contract.ManagementCapabilityTenantMemberRevoke
 	ManagementOperationRead         = contract.ManagementCapabilityOperationRead
 	ManagementMemberPlanCapability  = contract.ManagementCapabilityTenantMemberPlan
+	ManagementMemberRolesCapability = contract.ManagementCapabilityTenantMemberRoles
 	ManagementMemberGrantCapability = contract.ManagementCapabilityTenantMemberGrant
 )
 
@@ -78,6 +83,7 @@ type ManagementOperationRoutes struct {
 	ModuleLifecyclePlanner ManagementModuleLifecyclePlanner
 	ModuleInspector        ManagementModuleInspector
 	MemberPlanner          ManagementTenantMemberPlanner
+	MemberRoleLister       ManagementTenantMemberRoleLister
 }
 
 func (h *ManagementInspectHandler) RegisterOperations(router gin.IRouter, config ManagementOperationRoutes) error {
@@ -103,9 +109,10 @@ func (h *ManagementInspectHandler) RegisterOperations(router gin.IRouter, config
 	memberRevokeEnabled := config.Capabilities[ManagementMemberRevoke]
 	invitationRecoveryEnabled := config.Capabilities[ManagementInvitationRecovery]
 	memberPlanEnabled := config.Capabilities[ManagementMemberPlanCapability]
+	memberRolesEnabled := config.Capabilities[ManagementMemberRolesCapability]
 	memberGrantEnabled := config.Capabilities[ManagementMemberGrantCapability]
 	readEnabled := config.Capabilities[ManagementOperationRead]
-	if !stateEnabled && !stateRecoveryEnabled && !provisionEnabled && !provisionRecoveryEnabled && !packageEnabled && !packageRecoveryEnabled && !deleteEnabled && !deleteRecoveryEnabled && !invitationEnabled && !invitationRecoveryEnabled && !moduleLifecycleEnabled && !memberRevokeEnabled && !memberPlanEnabled && !memberGrantEnabled {
+	if !stateEnabled && !stateRecoveryEnabled && !provisionEnabled && !provisionRecoveryEnabled && !packageEnabled && !packageRecoveryEnabled && !deleteEnabled && !deleteRecoveryEnabled && !invitationEnabled && !invitationRecoveryEnabled && !moduleLifecycleEnabled && !memberRevokeEnabled && !memberPlanEnabled && !memberRolesEnabled && !memberGrantEnabled {
 		return errors.New("management operation route requires at least one operation capability")
 	}
 	if !readEnabled {
@@ -135,6 +142,9 @@ func (h *ManagementInspectHandler) RegisterOperations(router gin.IRouter, config
 	if memberPlanEnabled && config.MemberPlanner == nil {
 		return errors.New("tenant member planning requires a planner")
 	}
+	if memberRolesEnabled && config.MemberRoleLister == nil {
+		return errors.New("tenant member role listing requires a role lister")
+	}
 	group := router.Group("/api/management/v2")
 	group.Use(h.authenticate)
 	group.GET("/capabilities", func(c *gin.Context) {
@@ -163,6 +173,7 @@ func (h *ManagementInspectHandler) RegisterOperations(router gin.IRouter, config
 		moduleLifecyclePlanner:    config.ModuleLifecyclePlanner,
 		moduleInspector:           config.ModuleInspector,
 		memberPlanner:             config.MemberPlanner,
+		memberRoleLister:          config.MemberRoleLister,
 	}
 	if provisionEnabled {
 		group.POST("/tenants", operations.provision)
@@ -203,6 +214,9 @@ func (h *ManagementInspectHandler) RegisterOperations(router gin.IRouter, config
 	if memberPlanEnabled {
 		group.POST("/tenants/:id/members/plan", operations.planTenantMember)
 	}
+	if memberRolesEnabled {
+		group.GET("/tenants/:id/members/roles", operations.listTenantMemberRoles)
+	}
 	if memberGrantEnabled {
 		group.POST("/tenants/:id/members", operations.grantTenantMember)
 	}
@@ -224,6 +238,24 @@ type managementOperationHandler struct {
 	moduleLifecyclePlanner    ManagementModuleLifecyclePlanner
 	moduleInspector           ManagementModuleInspector
 	memberPlanner             ManagementTenantMemberPlanner
+	memberRoleLister          ManagementTenantMemberRoleLister
+}
+
+func (h *managementOperationHandler) listTenantMemberRoles(c *gin.Context) {
+	tenant, ok := managementTenant(c)
+	if !ok {
+		return
+	}
+	roles, err := h.memberRoleLister.ListAssignableRoles(c.Request.Context(), tenant)
+	if err != nil {
+		writeManagementOperationError(c, err)
+		return
+	}
+	if err := contract.ValidateTenantMemberRoles(roles); err != nil {
+		writeManagementError(c, http.StatusInternalServerError, contract.CodeInternal, "tenant member roles are invalid")
+		return
+	}
+	c.JSON(http.StatusOK, Response{Data: roles})
 }
 
 func (h *managementOperationHandler) planTenantMember(c *gin.Context) {

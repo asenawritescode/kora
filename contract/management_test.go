@@ -41,6 +41,27 @@ func TestManagementCommandsValidateOpaqueReferencesAndDeploymentAuthority(t *tes
 	}
 }
 
+func TestProvisionTenantValidatesWhiteLabelSeed(t *testing.T) {
+	base := ProvisionTenant{Meta: CommandMeta{IdempotencyKey: "branding-seed-01"}, Tenant: "tenant-1", BootstrapAdminEmail: "admin@tenant.example.test", BootstrapAdminSubject: "usr_test_subject_1", PrimaryAlias: "tenant.example.test", Deployment: "deploy-1", DatabaseAllocationRef: "mysql:allocation-1"}
+	base.Branding = &TenantBrandingSeed{AppName: "Acme ERP", ShortName: "Acme", LogoURL: "https://assets.example.test/logo.png", PrimaryColor: "#123456", AccentColor: "#654321"}
+	if err := ValidateProvisionTenant(base); err != nil {
+		t.Fatalf("valid branding seed: %v", err)
+	}
+	for name, mutate := range map[string]func(*ProvisionTenant){
+		"logo scheme":      func(cmd *ProvisionTenant) { cmd.Branding.LogoURL = "javascript:alert(1)" },
+		"color":            func(cmd *ProvisionTenant) { cmd.Branding.PrimaryColor = "red" },
+		"missing app name": func(cmd *ProvisionTenant) { cmd.Branding.AppName = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := base
+			mutate(&cmd)
+			if err := ValidateProvisionTenant(cmd); err == nil {
+				t.Fatal("expected invalid branding seed")
+			}
+		})
+	}
+}
+
 func TestRequestTenantInvitationValidatesSingleMailbox(t *testing.T) {
 	command := RequestTenantInvitation{Meta: CommandMeta{IdempotencyKey: "invitation-key-1"}, Email: "owner@example.test"}
 	if err := ValidateRequestTenantInvitation(command); err != nil {
@@ -50,6 +71,17 @@ func TestRequestTenantInvitationValidatesSingleMailbox(t *testing.T) {
 		command.Email = email
 		if err := ValidateRequestTenantInvitation(command); err == nil {
 			t.Errorf("accepted invalid/noncanonical invitation mailbox %q", email)
+		}
+	}
+}
+
+func TestTenantMemberRolesAreBoundedUniqueAndAssignable(t *testing.T) {
+	if err := ValidateTenantMemberRoles(TenantMemberRoles{Roles: []string{"Cashier", "Front Desk"}}); err != nil {
+		t.Fatal("valid tenant roles:", err)
+	}
+	for _, roles := range [][]string{{"Cashier", "Cashier"}, {"Administrator"}, {" Cashier"}, {strings.Repeat("x", 141)}} {
+		if err := ValidateTenantMemberRoles(TenantMemberRoles{Roles: roles}); err == nil {
+			t.Errorf("accepted invalid role list %q", roles)
 		}
 	}
 }

@@ -159,6 +159,44 @@ func (e *managementMemberExecutor) PlanMember(ctx context.Context, tenant contra
 	return plan, nil
 }
 
+// ListAssignableRoles returns the names an authorized Cloud workspace manager
+// may offer on an invitation form. Roles are still revalidated at send time.
+func (e *managementMemberExecutor) ListAssignableRoles(ctx context.Context, tenant contract.TenantID) (contract.TenantMemberRoles, error) {
+	if e == nil || e.acquire == nil || ctx == nil {
+		return contract.TenantMemberRoles{}, contract.NewError(contract.CodeValidationFailed, "tenant member role request is invalid")
+	}
+	target, release, err := e.acquire(ctx, tenant)
+	if err != nil {
+		return contract.TenantMemberRoles{}, contract.NewError(contract.CodeDependencyUnavailable, "tenant is not ready to list member roles")
+	}
+	defer release()
+	var result contract.TenantMemberRoles
+	err = withTenantWorkAdmission(ctx, target.Admission, "tenant member roles", func() error {
+		rows, err := target.DB.QueryContext(ctx, db.Rebind(target.Dialect, `SELECT name FROM _kora_role WHERE (site = ? OR site = '') ORDER BY name`), target.Site)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var role string
+			if err := rows.Scan(&role); err != nil {
+				return err
+			}
+			if !strings.EqualFold(role, doctype.AdminRole) && !strings.EqualFold(role, "admin") && !strings.EqualFold(role, "owner") {
+				result.Roles = append(result.Roles, role)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return contract.TenantMemberRoles{}, contract.NewError(contract.CodeDependencyUnavailable, "tenant member roles could not be loaded")
+	}
+	if err := contract.ValidateTenantMemberRoles(result); err != nil {
+		return contract.TenantMemberRoles{}, contract.NewError(contract.CodeInternal, "tenant member role list is invalid")
+	}
+	return result, nil
+}
+
 func memberFailure(problem contract.TenantMemberProblem) management.FinishResult {
 	code := contract.CodeConflict
 	if problem.Code == contract.TenantMemberRoleUnknown || problem.Code == contract.TenantMemberRoleNotAssignable {

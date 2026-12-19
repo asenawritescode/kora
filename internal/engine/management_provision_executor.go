@@ -185,6 +185,9 @@ func (e *managementProvisionExecutor) createTenant(ctx context.Context, command 
 		PlatformDBType: e.platformType, PlatformDBHost: e.common.DBHost, PlatformDBPort: e.common.DBPort,
 		PlatformDBUser: e.common.DBUser, PlatformDBPassword: e.common.DBPassword, PlatformDB: e.platformDB,
 	}
+	if command.Branding != nil {
+		input.Branding = *command.Branding
+	}
 	created, err := e.createSite(ctx, input)
 	if err != nil {
 		return fmt.Errorf("create tenant: %w", err)

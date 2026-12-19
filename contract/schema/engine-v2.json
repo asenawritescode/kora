@@ -1707,6 +1707,12 @@
           },
           "type": "array"
         },
+        "updated_doctypes": {
+          "items": {
+            "x-open-json-value": true
+          },
+          "type": "array"
+        },
         "views": {
           "items": {
             "x-open-json-value": true
@@ -2818,6 +2824,7 @@
               "tenant.invitation.reconcile",
               "tenant.module.lifecycle",
               "tenant.member.plan",
+              "tenant.member.roles.read",
               "tenant.member.grant",
               "tenant.member.revoke",
               "operation.read"
@@ -4177,6 +4184,12 @@
         "reference_field": {
           "type": "string"
         },
+        "settles_at_till": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "source_doctype": {
           "type": "string"
         }
@@ -4517,13 +4530,17 @@
           "type": "string"
         },
         "bootstrap_admin_full_name": {
-          "maxLength": 140,
+          "maxLength": 120,
           "type": "string"
         },
         "bootstrap_admin_subject": {
           "maxLength": 160,
           "minLength": 3,
           "type": "string"
+        },
+        "branding": {
+          "$ref": "#/$defs/TenantBrandingSeed",
+          "x-optional-pointer": true
         },
         "database_allocation_ref": {
           "maxLength": 160,
@@ -5985,6 +6002,32 @@
       ],
       "type": "object"
     },
+    "TenantBrandingSeed": {
+      "additionalProperties": false,
+      "properties": {
+        "accent_color": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "type": "string"
+        },
+        "app_name": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "logo_url": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "primary_color": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "type": "string"
+        },
+        "short_name": {
+          "maxLength": 255,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "TenantDescriptorV2": {
       "additionalProperties": false,
       "properties": {
@@ -6083,6 +6126,21 @@
       "required": [
         "code",
         "message"
+      ],
+      "type": "object"
+    },
+    "TenantMemberRoles": {
+      "additionalProperties": false,
+      "properties": {
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "roles"
       ],
       "type": "object"
     },
@@ -6212,6 +6270,10 @@
     "WorkflowHistoryEntry": {
       "additionalProperties": false,
       "properties": {
+        "actor_id": {
+          "maxLength": 160,
+          "type": "string"
+        },
         "created_at": {
           "format": "date-time",
           "type": "string"
@@ -7990,6 +8052,12 @@
           },
           "type": "array"
         },
+        "updated_doctypes": {
+          "items": {
+            "x-open-json-value": true
+          },
+          "type": "array"
+        },
         "views": {
           "items": {
             "x-open-json-value": true
@@ -9076,6 +9144,7 @@
               "tenant.invitation.reconcile",
               "tenant.module.lifecycle",
               "tenant.member.plan",
+              "tenant.member.roles.read",
               "tenant.member.grant",
               "tenant.member.revoke",
               "operation.read"
@@ -10435,6 +10504,12 @@
         "reference_field": {
           "type": "string"
         },
+        "settles_at_till": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "source_doctype": {
           "type": "string"
         }
@@ -10775,13 +10850,17 @@
           "type": "string"
         },
         "bootstrap_admin_full_name": {
-          "maxLength": 140,
+          "maxLength": 120,
           "type": "string"
         },
         "bootstrap_admin_subject": {
           "maxLength": 160,
           "minLength": 3,
           "type": "string"
+        },
+        "branding": {
+          "$ref": "#/$defs/TenantBrandingSeed",
+          "x-optional-pointer": true
         },
         "database_allocation_ref": {
           "maxLength": 160,
@@ -12223,6 +12302,32 @@
       ],
       "type": "object"
     },
+    "TenantBrandingSeed": {
+      "additionalProperties": false,
+      "properties": {
+        "accent_color": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "type": "string"
+        },
+        "app_name": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "logo_url": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "primary_color": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "type": "string"
+        },
+        "short_name": {
+          "maxLength": 255,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "TenantDescriptorV2": {
       "additionalProperties": false,
       "properties": {
@@ -12321,6 +12426,21 @@
       "required": [
         "code",
         "message"
+      ],
+      "type": "object"
+    },
+    "TenantMemberRoles": {
+      "additionalProperties": false,
+      "properties": {
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "roles"
       ],
       "type": "object"
     },
@@ -12450,6 +12570,10 @@
     "WorkflowHistoryEntry": {
       "additionalProperties": false,
       "properties": {
+        "actor_id": {
+          "maxLength": 160,
+          "type": "string"
+        },
         "created_at": {
           "format": "date-time",
           "type": "string"
@@ -12644,6 +12768,7 @@
       "tenant.invitation.reconcile",
       "tenant.module.lifecycle",
       "tenant.member.plan",
+      "tenant.member.roles.read",
       "tenant.member.grant",
       "tenant.member.revoke",
       "operation.read"
