@@ -1,3 +1,5 @@
+> **Retired repository:** Active Engine development has moved to [Senumi Systems / Undakit Engine](https://github.com/Senumi-Systems/undakit-engine). This repository is kept as a historical archive; new issues and contributions should go to the new repository.
+
 # Kigae — Config-Driven Application Engine
 
 Kigae is the open-source modular business software project and application engine. It currently provides a DocType-centric runtime with a kernel, typed contracts, workflow runtime, AI/MCP surfaces, and a React admin UI. Some planned capabilities remain in progress; see the implementation and tests for the current behavior.
