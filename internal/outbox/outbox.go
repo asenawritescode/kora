@@ -1151,56 +1151,93 @@ func (d *Dispatcher) Run(ctx context.Context, limit int) (int, error) {
 
 	processed := 0
 	for _, item := range batch {
-		id, event := item.id, item.event
-
-		allOK := true
-		for name, worker := range d.Workers {
-			if !d.matchesWorkerEvent(name, event.Type) {
-				continue
-			}
-			if err := d.deliverPlain(ctx, name, worker, id, event); err != nil {
-				allOK = false
-				if errors.Is(err, errFailureNotRecorded) {
-					return processed, err
-				}
-			}
+		unsettled, err := d.deliverEvent(ctx, item)
+		if err != nil {
+			return processed, err
 		}
-		for name, worker := range d.TransactionalWorkers {
-			if allowed, filtered := d.TransactionalTypes[name]; filtered {
-				if _, matches := allowed[event.Type]; !matches {
-					continue
-				}
-			}
-			release, err := d.acquireWork(ctx)
-			if err != nil {
-				allOK = false
-				continue
-			}
-			if schemas, typed := d.TransactionalSchemas[name]; typed {
-				want, accepted := schemas[event.Type]
-				got, schemaErr := contract.BusinessEventPayloadSchema(event.Data)
-				if !accepted || schemaErr != nil || got != want {
-					err = fmt.Errorf("outbox: event %q payload schema is not accepted by consumer %q", event.Type, name)
-				} else {
-					err = d.runTransactional(ctx, name, id, event, worker)
-				}
-			} else {
-				err = d.runTransactional(ctx, name, id, event, worker)
-			}
-			release()
-			if err != nil {
-				allOK = false
-				if recordErr := d.recordDeliveryFailure(ctx, name, id, event.Site, err); recordErr != nil {
-					return processed, errors.Join(err, recordErr)
-				}
-			}
-		}
-
-		if allOK {
+		if len(unsettled) == 0 {
 			processed++
 		}
 	}
 	return processed, nil
+}
+
+// deliverEvent runs every consumer the event is for. It returns the consumers
+// that did not settle the event, and an error that stops the pass.
+func (d *Dispatcher) deliverEvent(ctx context.Context, item pendingEvent) ([]string, error) {
+	unsettled, err := d.deliverPlainWorkers(ctx, item)
+	if err != nil {
+		return unsettled, err
+	}
+	for name, worker := range d.TransactionalWorkers {
+		if allowed, filtered := d.TransactionalTypes[name]; filtered {
+			if _, matches := allowed[item.event.Type]; !matches {
+				continue
+			}
+		}
+		failed, err := d.deliverTransactional(ctx, name, worker, item)
+		if failed {
+			unsettled = append(unsettled, name)
+		}
+		if err != nil {
+			return unsettled, err
+		}
+	}
+	return unsettled, nil
+}
+
+// deliverPlainWorkers runs the plain consumers the event is for and returns
+// those that did not settle it.
+func (d *Dispatcher) deliverPlainWorkers(ctx context.Context, item pendingEvent) ([]string, error) {
+	var unsettled []string
+	for name, worker := range d.Workers {
+		if !d.matchesWorkerEvent(name, item.event.Type) {
+			continue
+		}
+		if err := d.deliverPlain(ctx, name, worker, item.id, item.event); err != nil {
+			unsettled = append(unsettled, name)
+			if errors.Is(err, errFailureNotRecorded) {
+				return unsettled, err
+			}
+		}
+	}
+	return unsettled, nil
+}
+
+// deliverTransactional runs one transactional consumer on an event and records
+// a failed effect. It reports whether the event stays unsettled for the
+// consumer; an error means a failure could not be recorded.
+func (d *Dispatcher) deliverTransactional(ctx context.Context, name string, worker TransactionalWorker, item pendingEvent) (bool, error) {
+	release, admitErr := d.acquireWork(ctx)
+	if admitErr == nil {
+		err := d.acceptsPayload(name, item.event)
+		if err == nil {
+			err = d.runTransactional(ctx, name, item.id, item.event, worker)
+		}
+		release()
+		if err == nil {
+			return false, nil
+		}
+		if recordErr := d.recordDeliveryFailure(ctx, name, item.id, item.event.Site, err); recordErr != nil {
+			return true, errors.Join(err, recordErr)
+		}
+	}
+	// A failed effect is recorded; a busy work lane is retried next pass.
+	return true, nil
+}
+
+// acceptsPayload rejects an event whose payload schema a typed consumer does not accept.
+func (d *Dispatcher) acceptsPayload(name string, event contract.EventEnvelope) error {
+	schemas, typed := d.TransactionalSchemas[name]
+	if !typed {
+		return nil
+	}
+	want, accepted := schemas[event.Type]
+	got, schemaErr := contract.BusinessEventPayloadSchema(event.Data)
+	if !accepted || schemaErr != nil || got != want {
+		return fmt.Errorf("outbox: event %q payload schema is not accepted by consumer %q", event.Type, name)
+	}
+	return nil
 }
 
 // ErrDispatchSelection marks a failure to select or load the events of a
